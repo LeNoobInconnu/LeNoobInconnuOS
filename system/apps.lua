@@ -1,423 +1,423 @@
-local fs = require("filesystem")
+local gui = require("system.lniGUI")
+local filesystem = require("filesystem")
+local keyboard = require("keyboard")
+local unicode = require("unicode")
 local computer = require("computer")
+local util = require("system.util")
 
-local Apps = {}
-local home = "/home/LeNoobInconnu"
-local clipboardPath
-local clipboardCut = false
-
-local function isEnter(char, code)
-  return char == 13 or code == 28
-end
-
-local function isBackspace(char, code)
-  return char == 8 or code == 14
-end
-
-local function join(path, name)
-  if path == "/" then return "/" .. name end
-  return path:gsub("/+$", "") .. "/" .. name
-end
+local M = {}
+local host
 
 local function readFile(path)
-  local file, err = io.open(path, "r")
-  if not file then return nil, err end
-  local data = file:read("*a")
-  file:close()
-  return data
+  if not path or not filesystem.exists(path) or filesystem.isDirectory(path) then return "Fichier introuvable." end
+  local f, err = filesystem.open(path, "r")
+  if not f then return "Erreur de lecture: " .. tostring(err) end
+  local text = ""
+  repeat
+    local chunk = f:read(2048)
+    if chunk then text = text .. chunk end
+  until not chunk
+  f:close()
+  return text
 end
 
-local function writeFile(path, content)
-  local file, err = io.open(path, "w")
-  if not file then return nil, err end
-  file:write(content or "")
-  file:close()
-  return true
+function M.open(name, args)
+  if host then return host(name, args or {}) end
 end
 
-local function listDirectory(path)
-  local items = {}
-  local iterator, err = fs.list(path)
-  if not iterator then return nil, err or ("Lecture impossible : " .. path) end
-  for item in iterator do
-    table.insert(items, item:gsub("/$", ""))
-  end
-  table.sort(items)
-  return items
+function M.setHost(callback)
+  host = callback
 end
 
-local function lines(text)
-  local result = {}
-  for line in (tostring(text or "") .. "\n"):gmatch("(.-)\n") do
-    table.insert(result, line)
-  end
-  return result
-end
-
-local function drawText(gui, window, text, firstLine, color)
-  local content = lines(text)
-  local limit = window.height - 3
-  for index = 1, limit do
-    local value = content[firstLine + index - 1]
-    if not value then break end
-    gui:text(window.x + 1, window.y + index, value, color or 0x101010, 0xE1E1E1, window.width - 2)
-  end
-end
-
-local function makeApp(name)
-  local app = { name = name }
-  app.draw = function(gui, window)
-    if name == "explorer" then
-      local state = window.state
-      gui:text(window.x + 1, window.y + 1, state.path, 0x101010, 0xE1E1E1, window.width - 2)
-      gui:text(window.x + 1, window.y + 2, "Fichiers (Entree ouvrir, Backspace retour)", 0x404040, 0xE1E1E1, window.width - 2)
-      for i = 1, math.min(#state.items, window.height - 6) do
-        local mark = (i == state.selected) and "> " or "  "
-        gui:text(window.x + 1, window.y + 2 + i, mark .. state.items[i], 0x101010, 0xE1E1E1, window.width - 2)
-      end
-      gui:text(window.x + 1, window.y + window.height - 2, state.message or "n:dossier f:fichier c:copier x:couper v:coller r:renommer d:corbeille", 0x404040, 0xE1E1E1, window.width - 2)
-      gui:text(window.x + 1, window.y + window.height - 1, "Entree ouvrir | Backspace retour", 0x404040, 0xE1E1E1, window.width - 2)
-    elseif name == "notepad" or name == "text" then
-      gui:text(window.x + 1, window.y + 1, window.state.path or "Sans titre", 0x404040, 0xE1E1E1, window.width - 2)
-      drawText(gui, window, window.state.content, 1)
-      gui:text(window.x + 1, window.y + window.height - 1, window.state.status or "Texte au clavier | Ctrl+S sauvegarder | Esc fermer", 0x404040, 0xE1E1E1, window.width - 2)
-    elseif name == "terminal" then
-      local content = window.state.output
-      drawText(gui, window, table.concat(content, "\n"), math.max(1, #content - window.height + 5), 0x008000)
-      gui:text(window.x + 1, window.y + window.height - 2, "> " .. window.state.input, 0xFFFFFF, 0x202020, window.width - 2)
-      gui:text(window.x + 1, window.y + window.height - 1, "ls pwd cd cat echo mkdir touch rm clear", 0x404040, 0xE1E1E1, window.width - 2)
-    elseif name == "calculator" then
-      gui:text(window.x + 2, window.y + 2, "Calculatrice (ex: 12 * 4)", 0x101010, 0xE1E1E1, window.width - 4)
-      gui:text(window.x + 2, window.y + 4, "> " .. window.state.input, 0x101010, 0xE1E1E1, window.width - 4)
-      gui:text(window.x + 2, window.y + 6, "Resultat : " .. tostring(window.state.result or ""), 0x0078D7, 0xE1E1E1, window.width - 4)
-      gui:text(window.x + 2, window.y + window.height - 1, "Entree calculer | Esc fermer", 0x404040, 0xE1E1E1, window.width - 4)
-    elseif name == "settings" then
-      gui:text(window.x + 2, window.y + 2, "Couleur du bureau", 0x101010, 0xE1E1E1)
-      gui:text(window.x + 2, window.y + 3, "[1] Bleu  [2] Turquoise  [3] Gris  [4] Noir", 0x101010, 0xE1E1E1)
-      gui:text(window.x + 2, window.y + 5, "Fond d'ecran : " .. string.format("0x%06X", window.state.config.wallpaper), 0x101010, 0xE1E1E1)
-      gui:text(window.x + 2, window.y + 7, "Volume : " .. tostring(window.state.config.volume) .. "%  (- / +)", 0x101010, 0xE1E1E1)
-      gui:text(window.x + 2, window.y + 9, "Fuseau horaire : " .. tostring(window.state.config.timezoneOffset) .. " h (g / h)", 0x101010, 0xE1E1E1)
-      gui:text(window.x + 2, window.y + 11, "Compte : " .. window.state.config.username, 0x101010, 0xE1E1E1)
-      gui:text(window.x + 2, window.y + 13, "Memoire libre : " .. tostring(math.floor(computer.freeMemory() / 1024)) .. " Ko", 0x101010, 0xE1E1E1)
-      gui:text(window.x + 2, window.y + 15, window.state.message or "", 0x007800, 0xE1E1E1, window.width - 4)
-    elseif name == "taskmanager" then
-      gui:text(window.x + 1, window.y + 1, "Applications ouvertes", 0x101010, 0xE1E1E1)
-      for i = 1, math.min(#window.state.windows, window.height - 5) do
-        local opened = window.state.windows[i]
-        gui:text(window.x + 1, window.y + i + 1, string.format("%d. %s%s", i, opened.title, opened.minimized and " (reduite)" or ""), 0x101010, 0xE1E1E1, window.width - 2)
-      end
-      gui:text(window.x + 1, window.y + window.height - 2, "Memoire libre : " .. tostring(math.floor(computer.freeMemory() / 1024)) .. " Ko", 0x404040, 0xE1E1E1, window.width - 2)
-      gui:text(window.x + 1, window.y + window.height - 1, "Appuyez sur 1-9 pour fermer une application", 0x404040, 0xE1E1E1, window.width - 2)
-    elseif name == "clock" then
-      gui:text(window.x + 2, window.y + 3, os.date("%H:%M:%S"), 0x0078D7, 0xE1E1E1, window.width - 4)
-      gui:text(window.x + 2, window.y + 5, os.date("%A %d %B %Y"), 0x101010, 0xE1E1E1, window.width - 4)
-    elseif name == "calendar" then
-      gui:text(window.x + 2, window.y + 2, os.date("%B %Y"), 0x0078D7, 0xE1E1E1, window.width - 4)
-      gui:text(window.x + 2, window.y + 4, "Lu Ma Me Je Ve Sa Di", 0x101010, 0xE1E1E1, window.width - 4)
-      gui:text(window.x + 2, window.y + 6, os.date("%d"), 0x101010, 0xE1E1E1, window.width - 4)
-    elseif name == "paint" then
-      gui:text(window.x + 2, window.y + 2, "Paint (demo texte)", 0x101010, 0xE1E1E1)
-      gui:text(window.x + 2, window.y + 4, "Utilisez les touches pour dessiner :", 0x101010, 0xE1E1E1)
-      gui:text(window.x + 2, window.y + 6, window.state.canvas, 0x0078D7, 0xE1E1E1, window.width - 4)
-    elseif name == "snake" or name == "minesweeper" or name == "image" or name == "network"
-      or name == "browser" or name == "music" then
-      gui:text(window.x + 2, window.y + 2, window.state.message, 0x101010, 0xE1E1E1, window.width - 4)
-      if name == "image" then drawText(gui, window, window.state.content or "Fichier image de demonstration.", 4) end
-      if name == "browser" then
-        gui:text(window.x + 2, window.y + 4, "Navigateur minimal. Une connexion Internet est necessaire.", 0x101010, 0xE1E1E1, window.width - 4)
-        gui:text(window.x + 2, window.y + 6, "URL : " .. (window.state.url or "https://"), 0x0078D7, 0xE1E1E1, window.width - 4)
-      end
-    end
-  end
-  return app
-end
-
-function Apps.launch(gui, name, config, allWindows)
-  local names = {
-    explorer = "Gestionnaire de fichiers", notepad = "Bloc-notes", text = "Lecteur texte",
-    terminal = "Terminal", calculator = "Calculatrice", settings = "Parametres",
-    taskmanager = "Gestionnaire des taches", paint = "Paint", clock = "Horloge",
-    calendar = "Calendrier", snake = "Snake", minesweeper = "Demineur",
-    image = "Visualiseur d'images", network = "Reseau", browser = "Navigateur",
-    music = "Lecteur musique"
+function M.create(name, args)
+  args = args or {}
+  local state = {
+    name = name, text = args.text or "", path = args.path, input = "",
+    page = "Système", message = "", count = 0, mode = "Bienvenue"
   }
-  if not names[name] then return nil, "Application inconnue : " .. tostring(name) end
-  local state = {}
-  if name == "explorer" then
-    state.path, state.items, state.selected = home, listDirectory(home), 1
-    state.items = state.items or {}
-  elseif name == "notepad" or name == "text" then
-    state.path = join(home, "Documents/notes.txt")
-    state.content = readFile(state.path) or ""
-  elseif name == "terminal" then
-    state.cwd, state.input, state.output = home, "", { "LeNoobInconnu OS - Terminal", "Tapez help pour les commandes." }
-  elseif name == "calculator" then
-    state.input, state.result = "", ""
-  elseif name == "settings" then
-    state.config = config
-  elseif name == "taskmanager" then
-    state.windows = allWindows
-  elseif name == "paint" then
-    state.canvas = "[                                     ]"
-  elseif name == "image" then
-    state.content = readFile(join(home, "Documents/image.demo")) or "Fichier image de demonstration."
-  elseif name == "snake" then
-    state.message = "Demo Snake : appuyez sur Echap pour revenir au bureau."
-  elseif name == "minesweeper" then
-    state.message = "Demineur : grille de demonstration. L'interaction arrive via les clics."
-  elseif name == "network" then
-    state.message = "Etat reseau : consultez les composants Internet/modem installes."
-  elseif name == "browser" then
-    state.message = "Navigateur simple - saisissez une URL dans une future version."
-    state.url = "https://"
-  elseif name == "music" then
-    state.message = "Lecteur de demonstration : musique.demo est un fichier texte, aucun son n'est decode."
+  if name == "Lecteur texte" or name == "Bloc-notes" then
+    state.path = args.path
+    state.text = args.text or (args.path and readFile(args.path) or "")
+  elseif name == "Terminal" then
+    state.lines = {"LeNoobInconnu OS 10 [Lua]", "Tapez help pour afficher les commandes."}
+  elseif name == "Calculatrice" then
+    state.input = "0"
+    state.display = "0"
+    state.accumulator = nil
+    state.pendingOperator = nil
+    state.waitingOperand = false
+    state.history = ""
+  elseif name == "Snake" then
+    state.demo = require("apps.snake").new()
+  elseif name == "Démineur" then
+    state.demo = require("apps.minesweeper").new()
+  elseif name == "Paint" then
+    state.demo = require("apps.paint").new()
+  elseif name == "Horloge" then
+    state.demo = require("apps.clock").new()
+  elseif name == "Calendrier" then
+    state.demo = require("apps.calendar").new()
+  elseif name == "Explorateur" or name == "Gestionnaire de fichiers" or name == "Ce PC"
+      or name == "Documents" or name == "Téléchargements" or name == "Corbeille" then
+    state.explorer = require("system.explorer").new(args.path or ({
+      ["Ce PC"] = "/",
+      ["Documents"] = "/users/Administrateur/Documents",
+      ["Téléchargements"] = "/users/Administrateur/Downloads",
+      ["Corbeille"] = "/users/Administrateur/Corbeille",
+    })[name] or "/users/Administrateur")
   end
-  local width, height = math.min(60, gui.width - 4), math.min(22, gui.height - 3)
-  local window = gui:createWindow(names[name], 3 + (#gui.windows * 2), 2 + (#gui.windows * 1), width, height, makeApp(name), state)
-  return window
+  return state
 end
 
-local function refreshExplorer(state)
-  local items, err = listDirectory(state.path)
-  if items then
-    state.items = items
-  else
-    state.items = {}
-    state.message = tostring(err)
-  end
-  state.selected = math.max(1, math.min(state.selected, #state.items))
+local function line(win, row, text, color)
+  gui.text(win.x + 2, win.y + row, text, color or 0x222222, 0xFFFFFF, win.width - 4)
 end
 
-local function tokenize(command)
-  local args, word, quote, escaped = {}, {}, nil, false
-  for index = 1, #command do
-    local char = command:sub(index, index)
-    if escaped then
-      table.insert(word, char)
-      escaped = false
-    elseif char == "\\" then
-      escaped = true
-    elseif quote then
-      if char == quote then quote = nil else table.insert(word, char) end
-    elseif char == "\"" or char == "'" then
-      quote = char
-    elseif char:match("%s") then
-      if #word > 0 then
-        table.insert(args, table.concat(word))
-        word = {}
-      end
+local function calculatorFormat(value)
+  if not value or value ~= value or value == math.huge or value == -math.huge then
+    return "Erreur"
+  end
+  if value == 0 then return "0" end
+  local text = string.format("%.12g", value)
+  text = text:gsub("e%+", "E+")
+  return text
+end
+
+local function calculatorClear(state)
+  state.display = "0"
+  state.input = "0"
+  state.accumulator = nil
+  state.pendingOperator = nil
+  state.waitingOperand = false
+  state.history = ""
+  state.message = ""
+end
+
+local function calculatorCalculate(left, right, operator)
+  if operator == "+" then return left + right end
+  if operator == "-" then return left - right end
+  if operator == "*" then return left * right end
+  if operator == "/" then
+    if right == 0 then return nil, "Division par zero." end
+    return left / right
+  end
+  return right
+end
+
+local function calculatorInput(state, key)
+  state.display = state.display or state.input or "0"
+  local display = state.display
+  local digit = key:match("^[0-9]$")
+
+  if key == "AC" then
+    calculatorClear(state)
+  elseif key == "←" or key == "Back" then
+    if state.waitingOperand then return end
+    display = util.popChar(display)
+    if display == "" or display == "-" then display = "0" end
+  elseif key == "±" then
+    local number = tonumber(display)
+    if number then display = calculatorFormat(-number) end
+  elseif key == "%" then
+    local number = tonumber(display)
+    if number then display = calculatorFormat(number / 100) end
+  elseif key == "." then
+    if state.waitingOperand then
+      display = "0."
+      state.waitingOperand = false
+    elseif not display:find("%.", 1, true) then
+      display = display .. "."
+    end
+  elseif digit then
+    if state.waitingOperand then
+      display = key
+      state.waitingOperand = false
+    elseif display == "0" or display == "Erreur" then
+      display = key
     else
-      table.insert(word, char)
+      if unicode.len(display) < 18 then display = display .. key end
+    end
+  elseif key == "+" or key == "-" or key == "*" or key == "/" then
+    local number = tonumber(display)
+    if not number then return end
+    if state.accumulator and state.pendingOperator and not state.waitingOperand then
+      local value, errorMessage = calculatorCalculate(state.accumulator, number, state.pendingOperator)
+      if not value then
+        state.message = errorMessage
+        state.display = "Erreur"
+        state.input = "Erreur"
+        state.accumulator = nil
+        state.pendingOperator = nil
+        return
+      end
+      state.accumulator = value
+      display = calculatorFormat(value)
+    else
+      state.accumulator = number
+    end
+    state.pendingOperator = key
+    state.waitingOperand = true
+    state.history = calculatorFormat(state.accumulator) .. " " .. ({
+      ["+"] = "+", ["-"] = "-", ["*"] = "×", ["/"] = "÷"
+    })[key]
+  elseif key == "=" or key == "Enter" then
+    local number = tonumber(display)
+    if state.accumulator and state.pendingOperator and number then
+      local value, errorMessage = calculatorCalculate(state.accumulator, number, state.pendingOperator)
+      if not value then
+        state.message = errorMessage
+        state.display = "Erreur"
+        state.input = "Erreur"
+        state.accumulator = nil
+        state.pendingOperator = nil
+        return
+      end
+      state.history = state.history .. " " .. display .. " ="
+      display = calculatorFormat(value)
+      state.accumulator = nil
+      state.pendingOperator = nil
+      state.waitingOperand = true
+      state.message = ""
     end
   end
-  if escaped then table.insert(word, "\\") end
-  if quote then return nil, "Guillemet non termine." end
-  if #word > 0 then table.insert(args, table.concat(word)) end
-  return args
+
+  state.display = display
+  state.input = display
 end
 
-local function runTerminal(state, command)
-  local args, parseError = tokenize(command)
-  if not args then
-    table.insert(state.output, parseError)
+function M.draw(state, win)
+  local name = state.name
+  gui.fill(win.x + 1, win.y + 2, win.width - 2, win.height - 3, 0xFFFFFF)
+  if state.demo then return require("apps." .. ({
+    Snake = "snake", ["Démineur"] = "minesweeper", Paint = "paint",
+    Horloge = "clock", Calendrier = "calendar"
+  })[name]).draw(state.demo, win) end
+  if state.explorer then
+    return require("system.explorer").draw(state.explorer, win)
+  elseif name == "Bloc-notes" or name == "Lecteur texte" then
+    line(win, 2, state.path and ("Fichier: " .. state.path) or "Fichier sans titre — Ctrl+S pour enregistrer", 0x666666)
+    local content = state.text
+    local row = 3
+    for textLine in (content .. "\n"):gmatch("(.-)\n") do
+      if row >= win.height - 2 then break end
+      line(win, row, textLine)
+      row = row + 1
+    end
+    line(win, win.height - 2, "Échap: fermer | Entrée: nouvelle ligne | Suppr: effacer", 0x666666)
+  elseif name == "Calculatrice" then
+    state.display = state.display or state.input or "0"
+    local display = state.display
+    local innerX = win.x + 2
+    local innerWidth = win.width - 4
+    gui.fill(innerX, win.y + 2, innerWidth, 3, 0xFFFFFF)
+    gui.text(innerX, win.y + 2, state.history or "", 0x777777, 0xFFFFFF, innerWidth)
+    gui.text(innerX + innerWidth - unicode.len(display), win.y + 3, display, 0x111111, 0xFFFFFF, innerWidth)
+    local keyRows = {
+      {"AC", "±", "←", "÷"},
+      {"7", "8", "9", "×"},
+      {"4", "5", "6", "-"},
+      {"1", "2", "3", "+"},
+      {"0", ".", "%", "="}
+    }
+    local gap = 1
+    local buttonWidth = math.floor((innerWidth - gap * 3) / 4)
+    local buttonTop = win.y + 6
+    for rowIndex, row in ipairs(keyRows) do
+      for columnIndex, label in ipairs(row) do
+        local x = innerX + (columnIndex - 1) * (buttonWidth + gap)
+        local y = buttonTop + rowIndex - 1
+        local operatorKey = label == "+" or label == "-" or label == "×" or label == "÷" or label == "="
+        local background = label == "=" and gui.colors.accent
+          or operatorKey and 0xDDEEFF or 0xE7E7E7
+        local foreground = label == "=" and 0xFFFFFF or 0x202020
+        gui.fill(x, y, buttonWidth, 1, background)
+        gui.text(x + math.max(0, math.floor((buttonWidth - unicode.len(label)) / 2)),
+          y, label, foreground, background)
+      end
+    end
+  elseif name == "Terminal" then
+    local first = math.max(1, #state.lines - (win.height - 5))
+    for i = first, #state.lines do line(win, i - first + 2, state.lines[i], 0x111111) end
+    line(win, win.height - 2, "> " .. state.input .. "_", gui.colors.accent)
+  elseif name == "Navigateur" or name == "Navigateur simple" then
+    line(win, 2, "URL: " .. (state.input ~= "" and state.input or "https://example.com"), gui.colors.accent)
+    line(win, 4, "Navigateur simple")
+    line(win, 6, "OpenComputers n'inclut pas de moteur Web complet.")
+    line(win, 7, "L'accès Internet dépend du composant Internet installé.")
+    line(win, 9, "Entrez une URL puis Entrée pour vérifier la disponibilité.")
+    line(win, 11, state.message)
+  elseif name == "Réseau" then
+    local network = require("system.config").status()
+    line(win, 3, "État du réseau", gui.colors.accent)
+    line(win, 5, "Connexion Internet: " .. network.network)
+    line(win, 7, "Modem OpenComputers: " .. (require("component").isAvailable("modem") and "détecté" or "absent"))
+    line(win, 9, "La découverte de serveurs dépend des composants réseau installés.")
+  elseif name == "Paramètres" then
+    local pages = {"Système", "Personnalisation", "Comptes", "Réseau", "Son", "Écran", "Stockage", "Informations"}
+    line(win, 2, "Paramètres    (1-8 pour choisir une rubrique)", gui.colors.accent)
+    for i, page in ipairs(pages) do
+      line(win, i + 3, (state.page == page and "> " or "  ") .. i .. ". " .. page)
+    end
+    local cfg = state.config or {}
+    line(win, 12, "Rubrique: " .. state.page)
+    local info = {
+      Personnalisation = "Couleur: " .. string.format("#%06X", cfg.accent or gui.colors.accent) .. " | Fond: " .. (cfg.wallpaper or "bleu"),
+      Comptes = "Utilisateur: " .. (cfg.user or "Administrateur") .. " | Mot de passe configurable dans /config/settings.cfg",
+      Réseau = require("system.config").status().network,
+      Son = "Volume: " .. tostring(cfg.volume or 60) .. "% (gauche: - | droite: +)",
+      Écran = gui.width .. " x " .. gui.height .. " caractères",
+      Stockage = "Dossiers utilisateur dans /users/Administrateur",
+      Informations = "LeNoobInconnu OS 10 | OpenComputers / Lua",
+      Système = "Paramètres sauvegardés automatiquement dans /config/settings.cfg"
+    }
+    line(win, 13, info[state.page] or "")
+  elseif name == "Gestionnaire des tâches" then
+    local processes = state.processes or {}
+    line(win, 2, "Processus actifs: " .. #processes, gui.colors.accent)
+    local cpu = math.floor((os.clock() % 1) * 25)
+    local memory = math.floor((collectgarbage("count") / 1024) * 100)
+    line(win, 4, "CPU: " .. string.rep("█", math.floor(cpu / 5)) .. " " .. cpu .. "%")
+    line(win, 5, "Mémoire Lua utilisée: " .. string.format("%.1f", collectgarbage("count") / 1024) .. " MiB")
+    line(win, 6, "Mémoire OC libre: " .. tostring(math.floor(computer.freeMemory() / 1024)) .. " KiB")
+    line(win, 7, "Mémoire: " .. memory .. " (mesure Lua indicative)")
+    for i, process in ipairs(processes) do
+      if i > win.height - 11 then break end
+      line(win, i + 8, i .. ". " .. process.title .. "  [F" .. i .. " pour fermer]")
+    end
+    line(win, win.height - 2, state.waitingClose and "Numéro du processus à fermer:" or "Touche F puis le numéro pour fermer", 0x666666)
+  elseif name == "Visualiseur d'images" then
+    line(win, 3, "Visualiseur d'images")
+    line(win, 5, "Fichier: " .. (state.path or "image.demo"))
+    line(win, 7, "Les images binaires ne sont pas décodées par cette démonstration.")
+    line(win, 9, "Format de démonstration: image.demo")
+  else
+    line(win, 3, name)
+    line(win, 5, state.message ~= "" and state.message or "Application prête.")
+  end
+end
+
+local function terminalCommand(state)
+  local command = util.trim(state.input)
+  state.input = ""
+  local words = {}
+  for token in command:gmatch("%S+") do words[#words + 1] = token end
+  local result = ""
+  if command == "" then return end
+  if words[1] == "help" then
+    result = "Commandes: help, date, pwd, ls, echo <texte>, cat <fichier>, clear"
+  elseif words[1] == "date" then result = os.date("%c")
+  elseif words[1] == "pwd" then result = "/users/Administrateur"
+  elseif words[1] == "ls" then
+    local items = {}
+    for item in filesystem.list("/users/Administrateur") do items[#items + 1] = item end
+    result = table.concat(items, "  ")
+  elseif words[1] == "echo" then result = command:sub(6)
+  elseif words[1] == "cat" and words[2] then
+    local path = words[2]:sub(1, 1) == "/" and words[2] or ("/users/Administrateur/" .. words[2])
+    result = readFile(path)
+  elseif words[1] == "clear" then state.lines = {}
+  else result = "Commande inconnue. Tapez help." end
+  state.lines[#state.lines + 1] = "> " .. command
+  if result ~= "" then state.lines[#state.lines + 1] = result end
+end
+
+function M.handle(state, win, eventName, a, b, key, character)
+  if state.demo then
+    return require("apps." .. ({
+      Snake = "snake", ["Démineur"] = "minesweeper", Paint = "paint",
+      Horloge = "clock", Calendrier = "calendar"
+    })[state.name]).handle(state.demo, win, eventName, a, b, key, character)
+  end
+  if state.explorer then
+    return require("system.explorer").handle(state.explorer, win, eventName, a, b, key, character)
+  end
+  if eventName == "touch" then
+    local x, y = a, b
+    if state.name == "Calculatrice" then
+      local keyRows = {
+        {"AC", "±", "←", "÷"},
+        {"7", "8", "9", "×"},
+        {"4", "5", "6", "-"},
+        {"1", "2", "3", "+"},
+        {"0", ".", "%", "="}
+      }
+      local innerX = win.x + 2
+      local innerWidth = win.width - 4
+      local gap = 1
+      local buttonWidth = math.floor((innerWidth - gap * 3) / 4)
+      local buttonTop = win.y + 6
+      for rowIndex, row in ipairs(keyRows) do
+        for columnIndex, label in ipairs(row) do
+          local buttonX = innerX + (columnIndex - 1) * (buttonWidth + gap)
+          local buttonY = buttonTop + rowIndex - 1
+          if x >= buttonX and x < buttonX + buttonWidth and y == buttonY then
+            local key = label == "×" and "*" or label == "÷" and "/" or label
+            calculatorInput(state, key)
+            return
+          end
+        end
+      end
+    elseif state.name == "Paramètres" then
+      local pages = {"Système", "Personnalisation", "Comptes", "Réseau", "Son", "Écran", "Stockage", "Informations"}
+      local index = y - (win.y + 3)
+      local selectedPage = pages[index]
+      if selectedPage then state.page = selectedPage end
+      if not selectedPage and state.page == "Son" then
+        state.config.volume = util.clamp((state.config.volume or 60) +
+          (x > win.x + math.floor(win.width / 2) and 10 or -10), 0, 100)
+        require("system.config").save(state.config)
+      elseif not selectedPage and state.page == "Personnalisation" then
+        if x > win.x + math.floor(win.width / 2) then
+          state.config.wallpaper = state.config.wallpaper == "bleu" and "sombre"
+            or state.config.wallpaper == "sombre" and "violet" or "bleu"
+        else
+          state.config.accent = state.config.accent == 0x0078D7 and 0x6B69D6 or 0x0078D7
+        end
+        require("system.config").save(state.config)
+      end
+    end
     return
   end
-  local cmd = args[1]
-  if not cmd then return end
-  local function output(text) table.insert(state.output, tostring(text or "")) end
-  local function resolvePath(input)
-    if not input then return nil end
-    local source = input:sub(1, 1) == "/" and input or (state.cwd .. "/" .. input)
-    local parts = {}
-    for part in source:gmatch("[^/]+") do
-      if part == ".." then
-        table.remove(parts)
-      elseif part ~= "." then
-        table.insert(parts, part)
+  if eventName ~= "key_down" then return end
+  if state.name == "Terminal" then
+    if key == keyboard.keys.enter then terminalCommand(state)
+    elseif key == keyboard.keys.back then state.input = util.popChar(state.input)
+    elseif character and character > 0 then state.input = state.input .. unicode.char(character) end
+  elseif state.name == "Calculatrice" then
+    if key == keyboard.keys.enter then
+      calculatorInput(state, "=")
+    elseif key == keyboard.keys.back then calculatorInput(state, "Back")
+    elseif character and character > 0 then
+      local c = unicode.char(character)
+      local keyValue = c == "×" and "*" or c == "÷" and "/" or c
+      if keyValue == "=" or keyValue:match("^[0-9%.%+%-%*/%%]$") then
+        calculatorInput(state, keyValue)
       end
     end
-    return "/" .. table.concat(parts, "/")
-  end
-  local path = resolvePath(args[2])
-  if cmd == "help" then
-    output("Commandes: ls pwd cd cat echo mkdir touch rm clear")
-  elseif cmd == "pwd" then
-    output(state.cwd)
-  elseif cmd == "ls" then
-    local items, err = listDirectory(path or state.cwd)
-    output(items and table.concat(items, "  ") or err)
-  elseif cmd == "cd" then
-    local target = path or home
-    if fs.isDirectory(target) then state.cwd = target else output("Dossier introuvable.") end
-  elseif cmd == "cat" then
-    local text, err
-    if path then text, err = readFile(path) end
-    output(text or err or "Fichier introuvable.")
-  elseif cmd == "echo" then
-    output(command:match("^%s*echo%s+(.+)$") or "")
-  elseif cmd == "mkdir" then
-    if path then
-      local ok, err = fs.makeDirectory(path)
-      if not ok then output(err or "Creation impossible.") end
-    else output("Usage: mkdir nom") end
-  elseif cmd == "touch" then
-    if path then local ok, err = writeFile(path, ""); if not ok then output(err) end else output("Usage: touch nom") end
-  elseif cmd == "rm" then
-    if path then local ok, err = fs.remove(path); if not ok then output(err or "Suppression impossible.") end else output("Usage: rm nom") end
-  elseif cmd == "clear" then
-    state.output = {}
-  else
-    output("Commande inconnue. Tapez help.")
-  end
-  while #state.output > 100 do table.remove(state.output, 1) end
-end
-
-function Apps.key(gui, window, char, code)
-  local state = window.state
-  local name = window.app.name
-  if char == 27 or code == 1 then return "close" end
-  if name == "notepad" or name == "text" then
-    if char == 19 then
-      local ok, err = writeFile(state.path, state.content)
-      state.status = ok and "Enregistre." or tostring(err)
-    elseif isBackspace(char, code) then
-      state.content = state.content:sub(1, -2)
-    elseif isEnter(char, code) then
-      state.content = state.content .. "\n"
-    elseif char and char >= 32 and char <= 126 then
-      state.content = state.content .. string.char(char)
-    end
-  elseif name == "terminal" then
-    if isEnter(char, code) then
-      table.insert(state.output, "> " .. state.input)
-      runTerminal(state, state.input)
-      state.input = ""
-    elseif isBackspace(char, code) then
-      state.input = state.input:sub(1, -2)
-    elseif char and char >= 32 and char <= 126 then
-      state.input = state.input .. string.char(char)
-    end
-  elseif name == "calculator" then
-    if isEnter(char, code) then
-      local a, operator, b = state.input:match("^%s*(-?[%d%.]+)%s*([%+%-%*/])%s*(-?[%d%.]+)%s*$")
-      a, b = tonumber(a), tonumber(b)
-      if a and b then
-        if operator == "+" then state.result = a + b
-        elseif operator == "-" then state.result = a - b
-        elseif operator == "*" then state.result = a * b
-        elseif operator == "/" and b ~= 0 then state.result = a / b
-        else state.result = "Erreur" end
-      else
-        state.result = "Expression invalide"
-      end
-      state.input = ""
-    elseif isBackspace(char, code) then
-      state.input = state.input:sub(1, -2)
-    elseif char and char >= 32 and char <= 126 then
-      state.input = state.input .. string.char(char)
-    end
-  elseif name == "explorer" then
-    if code == 200 then state.selected = math.max(1, state.selected - 1)
-    elseif code == 208 then state.selected = math.min(#state.items, state.selected + 1)
-    elseif isBackspace(char, code) then
-      local parent = fs.path(state.path)
-      state.path = parent ~= state.path and parent or "/"
-      refreshExplorer(state)
-    elseif isEnter(char, code) and state.items[state.selected] then
-      local target = join(state.path, state.items[state.selected])
-      if fs.isDirectory(target) then
-        state.path = target
-        refreshExplorer(state)
-      elseif target:match("%.txt$") or target:match("%.demo$") then
-        local content = readFile(target)
-        local editor = Apps.launch(gui, "notepad", {}, {})
-        if editor then editor.state.path, editor.state.content = target, content or "" end
-      end
-    elseif char == 110 then
-      local target = join(state.path, "Nouveau dossier")
-      local ok, err = fs.makeDirectory(target)
-      state.message = ok and "Dossier cree." or tostring(err or "Creation impossible.")
-      refreshExplorer(state)
-    elseif char == 102 then
-      local target = join(state.path, "Nouveau fichier.txt")
-      local ok, err = writeFile(target, "")
-      state.message = ok and "Fichier cree." or tostring(err)
-      refreshExplorer(state)
-    elseif char == 99 and state.items[state.selected] then
-      clipboardPath = join(state.path, state.items[state.selected])
-      clipboardCut = false
-      state.message = "Element copie."
-    elseif char == 120 and state.items[state.selected] then
-      clipboardPath = join(state.path, state.items[state.selected])
-      clipboardCut = true
-      state.message = "Element coupe."
-    elseif char == 118 and clipboardPath then
-      local name = fs.name(clipboardPath)
-      local target = join(state.path, name)
-      if fs.exists(target) then target = join(state.path, name .. "-copie") end
-      local ok, err
-      if clipboardCut then
-        ok, err = fs.rename(clipboardPath, target)
-        if ok then clipboardPath, clipboardCut = nil, false end
-      else
-        ok, err = fs.copy(clipboardPath, target)
-      end
-      state.message = ok and "Element colle." or tostring(err or "Copie impossible.")
-      refreshExplorer(state)
-    elseif char == 100 and state.items[state.selected] then
-      local source = join(state.path, state.items[state.selected])
-      local target = join(home .. "/Corbeille", fs.name(source) .. "-" .. tostring(os.time()))
-      local ok, err = fs.rename(source, target)
-      state.message = ok and "Element place dans la corbeille." or tostring(err or "Suppression impossible.")
-      refreshExplorer(state)
-    elseif char == 114 and state.items[state.selected] then
-      local old = join(state.path, state.items[state.selected])
-      local new = join(state.path, "Renomme-" .. state.items[state.selected])
-      local ok, err = fs.rename(old, new)
-      state.message = ok and "Element renomme." or tostring(err or "Renommage impossible.")
-      refreshExplorer(state)
-    end
-  elseif name == "settings" then
-    local function saveSettings()
-      local ok, err = require("system.config").save()
-      state.message = ok and "Parametres enregistres." or tostring(err)
-    end
-    local key = ({ [49] = "wallpaper", [50] = "wallpaper", [51] = "wallpaper", [52] = "wallpaper" })[char]
-    if key then
-      local colors = { [49] = 0x0078D7, [50] = 0x008080, [51] = 0x404040, [52] = 0x000000 }
-      state.config.wallpaper = colors[char]
-      saveSettings()
-    elseif char == 43 or char == 61 then
-      state.config.volume = math.min(100, state.config.volume + 5)
-      saveSettings()
-    elseif char == 45 then
-      state.config.volume = math.max(0, state.config.volume - 5)
-      saveSettings()
-    elseif char == 103 then
-      state.config.timezoneOffset = state.config.timezoneOffset - 1
-      saveSettings()
-    elseif char == 104 then
-      state.config.timezoneOffset = state.config.timezoneOffset + 1
-      saveSettings()
-    end
-  elseif name == "taskmanager" and char and char >= 49 and char <= 57 then
-    local target = state.windows[char - 48]
-    if target and target ~= window then gui:closeWindow(target) end
-  elseif name == "paint" and char and char >= 32 and char <= 126 then
-    state.canvas = (state.canvas .. string.char(char)):sub(-math.max(1, window.width - 5))
+  elseif state.name == "Bloc-notes" then
+    if key == keyboard.keys.back then state.text = util.popChar(state.text)
+    elseif key == keyboard.keys.enter then state.text = state.text .. "\n"
+    elseif key == keyboard.keys.s and keyboard.isControlDown() then
+      local path = state.path or "/users/Administrateur/Documents/notes.txt"
+      local ok, err = util.safeWrite(filesystem, path, state.text)
+      state.message = ok and "Enregistré: " .. path or tostring(err)
+    elseif character and character > 0 then state.text = state.text .. unicode.char(character) end
+  elseif state.name == "Navigateur" or state.name == "Navigateur simple" then
+    if key == keyboard.keys.enter then state.message = "Navigation simulée: " .. state.input
+    elseif key == keyboard.keys.back then state.input = util.popChar(state.input)
+    elseif character and character > 0 then state.input = state.input .. unicode.char(character) end
+  elseif state.name == "Gestionnaire des tâches" and character and character > 0 then
+    local typed = unicode.char(character):lower()
+    if typed == "f" then
+      state.waitingClose = true
+    elseif state.waitingClose then
+      local index = tonumber(typed)
+      if index and host then host("CLOSE", index) end
+      state.waitingClose = false
+  elseif state.name == "Paramètres" and character and character > 0 then
+    local pages = {"Système", "Personnalisation", "Comptes", "Réseau", "Son", "Écran", "Stockage", "Informations"}
+    state.page = pages[tonumber(unicode.char(character)) or 0] or state.page
   end
 end
 
-function Apps.click(gui, window, x, y)
-  if window.app.name == "explorer" and y >= window.y + 3 then
-    local index = y - window.y - 2
-    if index >= 1 and index <= #window.state.items then
-      window.state.selected = index
-    end
-  elseif window.app.name == "paint" then
-    window.state.canvas = (window.state.canvas .. "*"):sub(-math.max(1, window.width - 5))
-  end
-end
-
-return Apps
+return M
