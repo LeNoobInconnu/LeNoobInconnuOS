@@ -5,12 +5,13 @@ local Config = {}
 local path = "/home/LeNoobInconnu/config/settings.cfg"
 
 local defaults = {
-  version = "1.11",
+  version = "1.12",
   wallpaper = 0x8CCBFA,
   accent = 0x0078D7,
   username = "Administrateur",
   password = "admin",
-  timezoneOffset = 0
+  timezoneOffset = 0,
+  desktopIcons = {}
 }
 
 local values = {}
