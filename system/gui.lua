@@ -90,7 +90,9 @@ function GUI:createMenu(x, y, width, height, appItems, powerItems, config)
   local sidebarWidth = math.min(20, math.max(12, math.floor(width * 0.38)))
   self:fill(x, y, sidebarWidth, height, colors.taskbar)
   self:text(x + 2, y + 1, "LeNoobInconnu OS", colors.white, colors.taskbar, sidebarWidth - 3)
-  for index, item in ipairs(appItems) do
+  local visibleApps = math.min(#appItems, 6)
+  for index = 1, visibleApps do
+    local item = appItems[index]
     local row = y + 3 + index
     if row < y + height - 4 then
       local saved = config and type(config.desktopIcons) == "table" and config.desktopIcons[item.action]
@@ -110,7 +112,8 @@ function GUI:createMenu(x, y, width, height, appItems, powerItems, config)
   local panelX = x + sidebarWidth + 2
   local tileWidth = math.min(13, math.max(7, math.floor((width - sidebarWidth - 5) / 2)))
   self:text(panelX, y + 1, "Bienvenue !", colors.cyan, colors.panel, width - sidebarWidth - 3)
-  for index, item in ipairs(appItems) do
+  for index = 1, visibleApps do
+    local item = appItems[index]
     local column = (index - 1) % 2
     local row = math.floor((index - 1) / 2)
     local tileX = panelX + column * (tileWidth + 1)
@@ -127,14 +130,25 @@ function GUI:createMenu(x, y, width, height, appItems, powerItems, config)
   end
 end
 
-local function desktopIcons()
-  return {
+local function desktopIcons(applications)
+  local icons = {
     {id = "system", label = "Poste PC", shortLabel = "PC", symbol = "PC", foreground = colors.cyan},
     {id = "folders", label = "Fichiers", shortLabel = "Fichiers", symbol = "DIR", foreground = 0xFFD34E},
     {id = "terminal", label = "Terminal", shortLabel = "Terminal", symbol = ">_", foreground = 0x6CE7A2},
     {id = "settings", label = "Réglages", shortLabel = "Réglages", symbol = "CFG", foreground = colors.white},
-    {id = "updater", label = "Mise à jour", shortLabel = "Actualiser", symbol = "UPD", foreground = colors.cyan}
+    {id = "updater", label = "Mise à jour", shortLabel = "Actualiser", symbol = "UPD", foreground = colors.cyan},
+    {id = "store", label = "LNI Store", shortLabel = "Store", symbol = "ST", foreground = colors.cyan}
   }
+  for _, app in ipairs(applications or {}) do
+    icons[#icons + 1] = {
+      id = app.id,
+      label = app.name,
+      shortLabel = app.shortName or app.name,
+      symbol = app.symbol or "APP",
+      foreground = 0xFFFFFF
+    }
+  end
+  return icons
 end
 
 local function iconData(icon, index, config, screenWidth, desktopBottom)
@@ -165,7 +179,7 @@ function GUI:snapIcon(x, y)
 end
 
 function GUI:iconAt(x, y, config)
-  local icons = desktopIcons()
+  local icons = desktopIcons(self.applicationIcons)
   for index, icon in ipairs(icons) do
     local data = iconData(icon, index, config, self.width, self.desktopBottom)
     if not data.hidden and x >= data.x and x < data.x + 12 and y >= data.y and y < data.y + 6 then
@@ -179,7 +193,7 @@ function GUI:drawWallpaper()
 end
 
 function GUI:drawIcons(config)
-  for index, icon in ipairs(desktopIcons()) do
+  for index, icon in ipairs(desktopIcons(self.applicationIcons)) do
     local data = iconData(icon, index, config, self.width, self.desktopBottom)
     if not data.hidden then
       local x, y = data.x, data.y
@@ -223,6 +237,7 @@ function GUI:openWindow(app, title, state)
     settings = "Réglages",
     terminal = "Terminal",
     updater = "Mise à jour",
+    store = "Store",
     shortcutManager = "Raccourcis"
   }
   local window = {
@@ -241,6 +256,10 @@ function GUI:openWindow(app, title, state)
   return window
 end
 
+function GUI:setApplicationIcons(applications)
+  self.applicationIcons = applications or {}
+end
+
 function GUI:drawAppWindow(window, config)
   if window.minimized then return end
   local x, y, width, height = window.x, window.y, window.width, window.height
@@ -253,6 +272,10 @@ function GUI:drawAppWindow(window, config)
   self:text(x + width - 3, y, "[X]", colors.white, 0x982D42, 3)
 
   local state = window.state
+  if window.appModule then
+    window.appModule.draw(self, window, state, window.appContext, config)
+    return
+  end
   if window.app == "system" then
     self:text(x + 2, y + 2, "Informations du systeme", colors.cyan)
     self:text(x + 2, y + 4, "LeNoobInconnu OS  |  OpenComputers", colors.white)
@@ -283,7 +306,7 @@ function GUI:drawAppWindow(window, config)
     self:text(x + 2, y + height - 2, "> " .. state.input .. "_", colors.cyan, nil, width - 4)
   elseif window.app == "updater" then
     self:text(x + 2, y + 2, "Mise à jour de LeNoobInconnu OS", colors.cyan, nil, width - 4)
-    self:text(x + 2, y + 4, "Télécharge les 3 fichiers officiels puis vérifie leur syntaxe.",
+    self:text(x + 2, y + 4, "Télécharge les fichiers officiels puis vérifie leur syntaxe.",
       colors.white, nil, width - 4)
     self:text(x + 2, y + 5, "Les fichiers actuels sont conservés en cas d'erreur.",
       colors.white, nil, width - 4)
@@ -295,7 +318,10 @@ function GUI:drawAppWindow(window, config)
     if state.message then self:text(x + 2, y + 9, state.message, colors.cyan, nil, width - 4) end
   elseif window.app == "shortcutManager" then
     self:text(x + 2, y + 2, "Gestion des raccourcis du bureau", colors.cyan, nil, width - 4)
-    for index, icon in ipairs(desktopIcons()) do
+    local icons = desktopIcons(self.applicationIcons)
+    local visibleIcons = math.min(#icons, math.max(1, height - 7))
+    for index = 1, visibleIcons do
+      local icon = icons[index]
       local data = iconData(icon, index, config, self.width, self.desktopBottom)
       local marker = state.selected == icon.id and "> " or "  "
       local status = data.hidden and " (retiré)" or ""
@@ -305,8 +331,8 @@ function GUI:drawAppWindow(window, config)
     local shortcuts = type(config.desktopIcons) == "table" and config.desktopIcons or {}
     local selected = shortcuts[state.selected]
     local hidden = type(selected) == "table" and selected.hidden == true
-    self:createButton(x + 2, y + 10, 16, "[Renommer]", false)
-    self:createButton(x + 20, y + 10, 18, hidden and "[Restaurer]" or "[Retirer]", false)
+    self:createButton(x + 2, y + height - 3, 16, "[Renommer]", false)
+    self:createButton(x + 20, y + height - 3, 18, hidden and "[Restaurer]" or "[Retirer]", false)
   end
 end
 
