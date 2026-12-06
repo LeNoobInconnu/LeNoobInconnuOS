@@ -8,8 +8,10 @@ local shell = require("shell")
 local unicode = require("unicode")
 local Config = require("system.config")
 local GUI = require("system.gui")
-local AppManager = require("system.app_manager")
-local Store = require("system.store")
+
+local APP_DIR = ROOT .. "/apps"
+local GITHUB_API = "https://api.github.com/repos/"
+local GITHUB_RAW = "https://raw.githubusercontent.com/"
 
 local function ensureDirectory(path)
   if filesystem.exists(path) then
@@ -23,19 +25,68 @@ local function ensureDirectory(path)
 end
 
 ensureDirectory("/home/LeNoobInconnu/config")
+ensureDirectory(APP_DIR)
 
 local ok, err = Config.load()
 if not ok then error(err) end
 local config = Config.get()
 local gui = GUI.new()
-local appManager = AppManager.new()
-local installedApps, installedAppErrors = appManager:refreshInstalled()
-if not installedApps then error(installedAppErrors) end
 local dragging = nil
 local dragOffsetX, dragOffsetY = 0, 0
 local draggingIcon = nil
 local selectedIcon, lastIconClick, lastIconClickTime = nil, nil, 0
 local openWindow
+local rebuildMenuApps
+
+local function loadAppModule(path, expectedId)
+  local chunk, syntaxError = loadfile(path)
+  if not chunk then return nil, syntaxError end
+  local ok, app = pcall(chunk)
+  if not ok then return nil, app end
+  if type(app) ~= "table" or app.id ~= expectedId or type(app.name) ~= "string"
+    or type(app.draw) ~= "function" or type(app.onTouch) ~= "function" then
+    return nil, "le fichier ne retourne pas une application valide"
+  end
+  return app
+end
+
+local function scanInstalledApps()
+  local iterator, listError = filesystem.list(APP_DIR)
+  if not iterator then return nil, tostring(listError or "impossible de lire le dossier apps") end
+  local apps, errors = {}, {}
+  for entry in iterator do
+    local filename = entry:gsub("/$", "")
+    local id = filename:match("^([a-z0-9_-]+)%.lua$")
+    if id and id ~= "store" and id ~= "catalog" then
+      local app, appError = loadAppModule(APP_DIR .. "/" .. filename, id)
+      if app then
+        apps[id] = app
+      else
+        errors[#errors + 1] = filename .. " : " .. tostring(appError)
+      end
+    end
+  end
+  return apps, errors
+end
+
+local installedApps, installedAppErrors = scanInstalledApps()
+if not installedApps then error(installedAppErrors) end
+
+local function refreshInstalledApps()
+  local apps, errors = scanInstalledApps()
+  if not apps then return nil, errors end
+  installedApps, installedAppErrors = apps, errors
+  if rebuildMenuApps then rebuildMenuApps() end
+  for _, window in ipairs(gui.windows) do
+    local refreshed = installedApps[window.app]
+    if refreshed then
+      window.appModule = refreshed
+      window.title = refreshed.name
+      window.taskbarLabel = refreshed.shortName or refreshed.name
+    end
+  end
+  return installedApps, installedAppErrors
+end
 
 local desktopApps = {
   system = {title = "Poste de travail"},
@@ -64,7 +115,7 @@ local powerItems = {
 
 local loggedIn = true
 
-local function rebuildMenuApps()
+rebuildMenuApps = function()
   menuApps = {}
   for _, item in ipairs(baseMenuApps) do
     menuApps[#menuApps + 1] = {
@@ -87,29 +138,6 @@ local function rebuildMenuApps()
 end
 
 rebuildMenuApps()
-
-local appContext = {
-  appManager = appManager,
-  refreshInstalled = function()
-    local apps, errors = appManager:refreshInstalled()
-    if not apps then return nil, errors end
-    installedApps, installedAppErrors = apps, errors
-    rebuildMenuApps()
-    for _, window in ipairs(gui.windows) do
-      local refreshed = installedApps[window.app]
-      if refreshed then
-        window.appModule = refreshed
-        window.title = refreshed.name
-        window.taskbarLabel = refreshed.shortName or refreshed.name
-      end
-    end
-    return installedApps, installedAppErrors
-  end,
-  openApp = function(id)
-    if not openWindow then return nil end
-    return openWindow(id)
-  end
-}
 
 local function draw()
   gui:draw(config)
@@ -175,22 +203,175 @@ local function refreshFolder(state)
   state.message = nil
 end
 
+local function repositoryName()
+  local repository = config.storeRepository
+  if type(repository) ~= "string" or not repository:match("^[%w_.-]+/[%w_.-]+$") then
+    return nil, "Depot GitHub invalide dans la configuration."
+  end
+  return repository
+end
+
+local function fetchAppPage(repository, page)
+  local temporary = ROOT .. "/.store-app-list.json"
+  if filesystem.exists(temporary) then
+    local removed, removeError = filesystem.remove(temporary)
+    if not removed then return nil, "nettoyage temporaire impossible : " .. tostring(removeError) end
+  end
+
+  local url = GITHUB_API .. repository .. "/contents/apps?ref=main&per_page=100&page=" .. page
+  local commandOk, downloaded, downloadError = pcall(shell.execute,
+    'wget -f "' .. url .. '" "' .. temporary .. '"')
+  if not commandOk or not downloaded then
+    local reason = commandOk and downloadError or downloaded
+    if filesystem.exists(temporary) then filesystem.remove(temporary) end
+    return nil, "GitHub inaccessible : " .. tostring(reason or "wget a échoué")
+  end
+
+  local file, openError = io.open(temporary, "r")
+  if not file then return nil, "lecture du catalogue impossible : " .. tostring(openError) end
+  local contents, readError = file:read("*a")
+  file:close()
+  if not contents then return nil, "lecture du catalogue impossible : " .. tostring(readError) end
+
+  local removed, removeError = filesystem.remove(temporary)
+  if not removed then return nil, "nettoyage du catalogue impossible : " .. tostring(removeError) end
+  if not contents:match("^%s*%[") then return nil, "réponse inattendue de l'API GitHub" end
+  return contents
+end
+
+local function fetchRemoteApps()
+  local repository, repositoryError = repositoryName()
+  if not repository then return nil, repositoryError end
+  local apps, page = {}, 1
+  while true do
+    local contents, fetchError = fetchAppPage(repository, page)
+    if not contents then return nil, fetchError end
+    local pageEntries = 0
+    for object in contents:gmatch("{(.-)}") do
+      local name = object:match('"name"%s*:%s*"([^"]+)"')
+      local entryType = object:match('"type"%s*:%s*"([^"]+)"')
+      if name then
+        pageEntries = pageEntries + 1
+        local id = name:match("^([a-z0-9_-]+)%.lua$")
+        if entryType == "file" and id and id ~= "catalog" and id ~= "store" then
+          local label = id:gsub("_", " "):gsub("^%l", string.upper)
+          apps[#apps + 1] = {id = id, name = label}
+        end
+      end
+    end
+    if pageEntries < 100 then break end
+    page = page + 1
+  end
+  table.sort(apps, function(a, b) return a.name:lower() < b.name:lower() end)
+  return apps
+end
+
+local function refreshStore(state)
+  local apps, fetchError = fetchRemoteApps()
+  if not apps then
+    state.message = fetchError
+    return nil, fetchError
+  end
+  local installed, installedErrors = refreshInstalledApps()
+  if not installed then
+    state.message = "Lecture des applications installées impossible : " .. tostring(installedErrors)
+    return nil, state.message
+  end
+  state.apps = apps
+  state.installed = installed
+  state.errors = installedAppErrors
+  state.selected = math.max(1, math.min(state.selected or 1, #apps))
+  state.message = #apps .. " application(s) trouvée(s) sur GitHub."
+  return true
+end
+
+local function installStoreApp(state, entry)
+  local repository, repositoryError = repositoryName()
+  if not repository then state.message = repositoryError; return end
+  if type(entry) ~= "table" or type(entry.id) ~= "string"
+    or not entry.id:match("^[a-z0-9_-]+$") then
+    state.message = "Application invalide."
+    return
+  end
+
+  local temporary = APP_DIR .. "/." .. entry.id .. ".download.lua"
+  local target = APP_DIR .. "/" .. entry.id .. ".lua"
+  local backup = APP_DIR .. "/." .. entry.id .. ".backup.lua"
+  if filesystem.exists(temporary) then
+    local removed, removeError = filesystem.remove(temporary)
+    if not removed then state.message = "Nettoyage impossible : " .. tostring(removeError); return end
+  end
+
+  local url = GITHUB_RAW .. repository .. "/main/apps/" .. entry.id .. ".lua"
+  local commandOk, downloaded, downloadError = pcall(shell.execute,
+    'wget -f "' .. url .. '" "' .. temporary .. '"')
+  if not commandOk or not downloaded then
+    local reason = commandOk and downloadError or downloaded
+    state.message = "Téléchargement impossible : " .. tostring(reason or "wget a échoué")
+    if filesystem.exists(temporary) then filesystem.remove(temporary) end
+    return
+  end
+
+  local app, appError = loadAppModule(temporary, entry.id)
+  if not app then
+    state.message = "Fichier d'application invalide : " .. tostring(appError)
+    filesystem.remove(temporary)
+    return
+  end
+  if filesystem.exists(backup) then
+    local removed, removeError = filesystem.remove(backup)
+    if not removed then state.message = "Nettoyage de la sauvegarde impossible : " .. tostring(removeError); return end
+  end
+  local hadPrevious = filesystem.exists(target)
+  if hadPrevious then
+    local saved, saveError = filesystem.rename(target, backup)
+    if not saved then state.message = "Sauvegarde impossible : " .. tostring(saveError); return end
+  end
+  local installedFile, installError = filesystem.rename(temporary, target)
+  if not installedFile then
+    if hadPrevious then
+      local restored, restoreError = filesystem.rename(backup, target)
+      if not restored then installError = tostring(installError) .. " ; restauration impossible : " .. tostring(restoreError) end
+    end
+    state.message = "Installation impossible : " .. tostring(installError)
+    return
+  end
+  if hadPrevious then
+    local removed, removeError = filesystem.remove(backup)
+    if not removed then state.message = "Installée, mais sauvegarde à supprimer : " .. tostring(removeError); return end
+  end
+
+  local installedAppsNow, refreshError = refreshInstalledApps()
+  if not installedAppsNow then
+    state.message = "Installée, mais chargement impossible : " .. tostring(refreshError)
+    return
+  end
+  state.installed = installedAppsNow
+  state.message = entry.name .. " installée. Ouvre son icône sur le bureau pour la lancer."
+end
+
 openWindow = function(app)
   for _, window in ipairs(gui.windows) do
     if window.app == app then
       window.minimized = false
       bringToFront(window)
+      if app == "store" then refreshStore(window.state) end
       return window
     end
   end
 
-  local module = app == Store.id and Store or installedApps[app]
+  if app == "store" then
+    local state = {apps = {}, installed = installedApps, selected = 1, message = "Chargement du catalogue..."}
+    local window = gui:openWindow("store", "LNI Store", state)
+    refreshStore(state)
+    return window
+  end
+
+  local module = installedApps[app]
   if module then
-    local state = module.createState and module.createState(appContext) or {}
+    local state = module.createState and module.createState() or {}
     local window = gui:openWindow(app, module.name, state)
     window.appModule = module
-    window.appContext = appContext
-    if module.onOpen then module.onOpen(state, appContext) end
     return window
   end
 
@@ -455,9 +636,29 @@ end
 
 local function handleAppTouch(window, x, y)
   local relativeX, relativeY = x - window.x, y - window.y
-  if window.appModule then
+  if window.app == "store" then
+    local capacity = math.max(1, window.height - 8)
+    local visible = math.min(capacity, #(window.state.apps or {}))
+    if relativeY >= 3 and relativeY < 3 + visible then
+      local first = math.max(1, math.min(window.state.selected, #window.state.apps) - capacity + 1)
+      window.state.selected = first + relativeY - 3
+    elseif relativeY == window.height - 2 then
+      if relativeX < math.max(20, math.floor(window.width / 2)) then
+        refreshStore(window.state)
+      else
+        local entry = window.state.apps[window.state.selected]
+        if entry then
+          if window.state.installed[entry.id] then
+            openWindow(entry.id)
+          else
+            installStoreApp(window.state, entry)
+          end
+        end
+      end
+    end
+  elseif window.appModule then
     if window.appModule.onTouch then
-      window.appModule.onTouch(window, relativeX, relativeY, window.appContext)
+      window.appModule.onTouch(window, relativeX, relativeY)
     end
   elseif window.app == "folders" then
     if relativeY == 3 then
@@ -640,7 +841,7 @@ local function handleKey(char, code)
   if not active then return end
   if active.appModule then
     if active.appModule.onKey then
-      active.appModule.onKey(active, char, code, active.appContext)
+      active.appModule.onKey(active, char, code)
     elseif char == 27 or code == 1 then
       closeWindow(active)
     end
