@@ -8,6 +8,8 @@ local shell = require("shell")
 local unicode = require("unicode")
 local Config = require("system.config")
 local GUI = require("system.gui")
+local AppManager = require("system.app_manager")
+local Store = require("system.store")
 
 local function ensureDirectory(path)
   if filesystem.exists(path) then
@@ -26,10 +28,14 @@ local ok, err = Config.load()
 if not ok then error(err) end
 local config = Config.get()
 local gui = GUI.new()
+local appManager = AppManager.new()
+local installedApps, installedAppErrors = appManager:refreshInstalled()
+if not installedApps then error(installedAppErrors) end
 local dragging = nil
 local dragOffsetX, dragOffsetY = 0, 0
 local draggingIcon = nil
 local selectedIcon, lastIconClick, lastIconClickTime = nil, nil, 0
+local openWindow
 
 local desktopApps = {
   system = {title = "Poste de travail"},
@@ -40,14 +46,16 @@ local desktopApps = {
   shortcutManager = {title = "Gestion des raccourcis"}
 }
 
-local menuApps = {
+local baseMenuApps = {
   {label = "Poste de travail", shortLabel = "Poste PC", symbol = "PC", action = "system"},
   {label = "Fichiers", shortLabel = "Fichiers", symbol = "DIR", action = "folders"},
   {label = "Terminal", shortLabel = "Terminal", symbol = ">_", action = "terminal"},
   {label = "Paramètres", shortLabel = "Réglages", symbol = "CFG", action = "settings"},
-  {label = "Mise à jour", shortLabel = "Mise à jour", symbol = "UPD", action = "updater"}
+  {label = "Mise à jour", shortLabel = "Mise à jour", symbol = "UPD", action = "updater"},
+  {label = "LNI Store", shortLabel = "Store", symbol = "ST", action = "store"}
 }
 
+local menuApps = {}
 local powerItems = {
   {label = "Redémarrer", action = "restart"},
   {label = "Éteindre", action = "shutdown"},
@@ -55,6 +63,53 @@ local powerItems = {
 }
 
 local loggedIn = true
+
+local function rebuildMenuApps()
+  menuApps = {}
+  for _, item in ipairs(baseMenuApps) do
+    menuApps[#menuApps + 1] = {
+      label = item.label, shortLabel = item.shortLabel, symbol = item.symbol, action = item.action
+    }
+  end
+  local ids = {}
+  for id in pairs(installedApps) do ids[#ids + 1] = id end
+  table.sort(ids)
+  local icons = {}
+  for _, id in ipairs(ids) do
+    local app = installedApps[id]
+    menuApps[#menuApps + 1] = {
+      label = app.name, shortLabel = app.shortName or app.name,
+      symbol = app.symbol or "APP", action = id
+    }
+    icons[#icons + 1] = app
+  end
+  gui:setApplicationIcons(icons)
+end
+
+rebuildMenuApps()
+
+local appContext = {
+  appManager = appManager,
+  refreshInstalled = function()
+    local apps, errors = appManager:refreshInstalled()
+    if not apps then return nil, errors end
+    installedApps, installedAppErrors = apps, errors
+    rebuildMenuApps()
+    for _, window in ipairs(gui.windows) do
+      local refreshed = installedApps[window.app]
+      if refreshed then
+        window.appModule = refreshed
+        window.title = refreshed.name
+        window.taskbarLabel = refreshed.shortName or refreshed.name
+      end
+    end
+    return installedApps, installedAppErrors
+  end,
+  openApp = function(id)
+    if not openWindow then return nil end
+    return openWindow(id)
+  end
+}
 
 local function draw()
   gui:draw(config)
@@ -120,13 +175,23 @@ local function refreshFolder(state)
   state.message = nil
 end
 
-local function openWindow(app)
+openWindow = function(app)
   for _, window in ipairs(gui.windows) do
     if window.app == app then
       window.minimized = false
       bringToFront(window)
       return window
     end
+  end
+
+  local module = app == Store.id and Store or installedApps[app]
+  if module then
+    local state = module.createState and module.createState(appContext) or {}
+    local window = gui:openWindow(app, module.name, state)
+    window.appModule = module
+    window.appContext = appContext
+    if module.onOpen then module.onOpen(state, appContext) end
+    return window
   end
 
   local definition = desktopApps[app]
@@ -317,8 +382,10 @@ end
 local function menuAppAt(x, y)
   local menu = gui.menu
   local sidebarWidth = math.min(20, math.max(12, math.floor(menu.width * 0.38)))
+  local visibleApps = math.min(#menuApps, #baseMenuApps)
   if x >= menu.x and x < menu.x + sidebarWidth then
-    for index, item in ipairs(menuApps) do
+    for index = 1, visibleApps do
+      local item = menuApps[index]
       if y == menu.y + 3 + index then
         return item
       end
@@ -326,7 +393,8 @@ local function menuAppAt(x, y)
   else
     local panelX = menu.x + sidebarWidth + 2
     local tileWidth = math.min(13, math.max(7, math.floor((menu.width - sidebarWidth - 5) / 2)))
-    for index, item in ipairs(menuApps) do
+    for index = 1, visibleApps do
+      local item = menuApps[index]
       local column = (index - 1) % 2
       local row = math.floor((index - 1) / 2)
       local tileX, tileY = panelX + column * (tileWidth + 1), menu.y + 3 + row * 5
@@ -387,7 +455,11 @@ end
 
 local function handleAppTouch(window, x, y)
   local relativeX, relativeY = x - window.x, y - window.y
-  if window.app == "folders" then
+  if window.appModule then
+    if window.appModule.onTouch then
+      window.appModule.onTouch(window, relativeX, relativeY, window.appContext)
+    end
+  elseif window.app == "folders" then
     if relativeY == 3 then
       window.state.path = parentPath(window.state.path)
       refreshFolder(window.state)
@@ -409,10 +481,11 @@ local function handleAppTouch(window, x, y)
       window.state.message = "Cliquez de nouveau pour confirmer."
     end
   elseif window.app == "shortcutManager" then
-    if relativeY >= 4 and relativeY <= 8 then
+    local lastVisible = math.min(3 + #menuApps, window.height - 4)
+    if relativeY >= 4 and relativeY <= lastVisible then
       local item = menuApps[relativeY - 3]
       if item then window.state.selected = item.action end
-    elseif relativeY == 10 then
+    elseif relativeY == window.height - 3 then
       local shortcut = shortcutState(window.state.selected)
       if relativeX >= 2 and relativeX <= 18 then
         gui.renamePrompt = {
@@ -565,7 +638,13 @@ local function handleKey(char, code)
 
   local active = gui.windows[#gui.windows]
   if not active then return end
-  if active.app == "terminal" then
+  if active.appModule then
+    if active.appModule.onKey then
+      active.appModule.onKey(active, char, code, active.appContext)
+    elseif char == 27 or code == 1 then
+      closeWindow(active)
+    end
+  elseif active.app == "terminal" then
     if char == 27 or code == 1 then
       closeWindow(active)
     elseif char == 13 or code == 28 then
