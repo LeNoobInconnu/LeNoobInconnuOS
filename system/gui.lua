@@ -36,10 +36,16 @@ function GUI:refreshResolution()
   self.width, self.height = gpu.getResolution()
   self.desktopBottom = math.max(1, self.height - 3)
   for _, window in ipairs(self.windows) do
-    window.width = math.min(window.width, self.width)
-    window.height = math.min(window.height, math.max(1, self.desktopBottom - 1))
-    window.x = math.max(1, math.min(window.x, self.width - window.width + 1))
-    window.y = math.max(2, math.min(window.y, self.desktopBottom - window.height + 1))
+    if window.maximized then
+      window.x, window.y = 1, 2
+      window.width = self.width
+      window.height = math.max(1, self.desktopBottom - 1)
+    else
+      window.width = math.min(window.width, self.width)
+      window.height = math.min(window.height, math.max(1, self.desktopBottom - 1))
+      window.x = math.max(1, math.min(window.x, self.width - window.width + 1))
+      window.y = math.max(2, math.min(window.y, self.desktopBottom - window.height + 1))
+    end
   end
 end
 
@@ -78,7 +84,7 @@ function GUI:createButton(x, y, width, label, selected)
   self:text(x + 1, y, label, colors.white, background, width - 2)
 end
 
-function GUI:createMenu(x, y, width, height, appItems, powerItems)
+function GUI:createMenu(x, y, width, height, appItems, powerItems, config)
   self:fill(x, y, width, height, colors.panel)
   local sidebarWidth = math.min(20, math.max(12, math.floor(width * 0.38)))
   self:fill(x, y, sidebarWidth, height, colors.taskbar)
@@ -86,9 +92,12 @@ function GUI:createMenu(x, y, width, height, appItems, powerItems)
   for index, item in ipairs(appItems) do
     local row = y + 3 + index
     if row < y + height - 4 then
-      self:text(x + 2, row, item.label, colors.white, colors.taskbar, sidebarWidth - 3)
+      local saved = config and type(config.desktopIcons) == "table" and config.desktopIcons[item.action]
+      if type(saved) ~= "table" then saved = nil end
+      self:text(x + 2, row, saved and saved.label or item.label, colors.white, colors.taskbar, sidebarWidth - 3)
     end
   end
+  self:text(x + 2, y + 10, "Raccourcis", colors.cyan, colors.taskbar, sidebarWidth - 3)
   self:fill(x + 1, y + height - 5, sidebarWidth - 2, 1, colors.border)
   for index, item in ipairs(powerItems) do
     local row = y + height - 4 + index
@@ -106,31 +115,49 @@ function GUI:createMenu(x, y, width, height, appItems, powerItems)
     local tileX = panelX + column * (tileWidth + 1)
     local tileY = y + 3 + row * 5
     if tileY + 3 < y + height then
+      local saved = config and type(config.desktopIcons) == "table" and config.desktopIcons[item.action]
+      if type(saved) ~= "table" then saved = nil end
+      local label = saved and saved.label or item.shortLabel
       self:fill(tileX, tileY, tileWidth, 4, colors.navy)
       local iconX = tileX + math.max(1, math.floor((tileWidth - unicode.len(item.symbol)) / 2))
       self:text(iconX, tileY, item.symbol, colors.cyan, colors.navy, tileWidth - 2)
-      self:text(tileX + 1, tileY + 2, item.shortLabel, colors.white, colors.navy, tileWidth - 2)
+      self:text(tileX + 1, tileY + 2, label, colors.white, colors.navy, tileWidth - 2)
     end
   end
 end
 
 local function desktopIcons()
   return {
-    {id = "system", label = "Poste de travail", shortLabel = "PC", symbol = "PC", foreground = colors.cyan},
-    {id = "folders", label = "Dossiers", shortLabel = "Fichiers", symbol = "DIR", foreground = 0xFFD34E},
+    {id = "system", label = "Poste PC", shortLabel = "PC", symbol = "PC", foreground = colors.cyan},
+    {id = "folders", label = "Fichiers", shortLabel = "Fichiers", symbol = "DIR", foreground = 0xFFD34E},
     {id = "terminal", label = "Terminal", shortLabel = "Terminal", symbol = ">_", foreground = 0x6CE7A2},
-    {id = "settings", label = "Paramètres", shortLabel = "Réglages", symbol = "CFG", foreground = colors.white}
+    {id = "settings", label = "Réglages", shortLabel = "Réglages", symbol = "CFG", foreground = colors.white},
+    {id = "updater", label = "Mise à jour", shortLabel = "Actualiser", symbol = "UPD", foreground = colors.cyan}
   }
 end
 
-function GUI:iconAt(x, y)
+local function iconData(icon, index, config, screenWidth, desktopBottom)
+  local column = (index - 1) % 3
+  local row = math.floor((index - 1) / 3)
+  local saved = config and type(config.desktopIcons) == "table" and config.desktopIcons[icon.id]
+  if type(saved) ~= "table" then saved = nil end
+  local defaultX, defaultY = 3 + column * 14, 4 + row * 8
+  local x = saved and type(saved.x) == "number" and saved.x or defaultX
+  local y = saved and type(saved.y) == "number" and saved.y or defaultY
+  return {
+    x = math.max(1, math.min(screenWidth - 11, x)),
+    y = math.max(2, math.min(desktopBottom - 5, y)),
+    label = saved and type(saved.label) == "string" and saved.label or icon.label,
+    hidden = saved and saved.hidden == true or false
+  }
+end
+
+function GUI:iconAt(x, y, config)
   local icons = desktopIcons()
   for index, icon in ipairs(icons) do
-    local column = (index - 1) % 2
-    local row = math.floor((index - 1) / 2)
-    local iconX, iconY = 3 + column * 19, 4 + row * 7
-    if x >= iconX and x < iconX + 18 and y >= iconY and y < iconY + 5 then
-      return icon.id
+    local data = iconData(icon, index, config, self.width, self.desktopBottom)
+    if not data.hidden and x >= data.x and x < data.x + 12 and y >= data.y and y < data.y + 6 then
+      return icon.id, data.x, data.y
     end
   end
 end
@@ -139,20 +166,20 @@ function GUI:drawWallpaper()
   self:fill(1, 1, self.width, self.height, colors.night)
 end
 
-function GUI:drawIcons()
+function GUI:drawIcons(config)
   for index, icon in ipairs(desktopIcons()) do
-    local column = (index - 1) % 2
-    local row = math.floor((index - 1) / 2)
-    local x, y = 3 + column * 19, 4 + row * 7
-    if self.selectedIcon == icon.id then
-      self:fill(x - 1, y - 1, 19, 6, 0x70B9EA)
+    local data = iconData(icon, index, config, self.width, self.desktopBottom)
+    if not data.hidden then
+      local x, y = data.x, data.y
+      local background = self.selectedIcon == icon.id and 0x70B9EA or 0x4A9BDD
+      self:fill(x, y, 12, 6, background)
+      self:fill(x + 1, y + 1, 10, 2, 0x1768A9)
+      local symbolX = x + math.max(1, math.floor((10 - unicode.len(icon.symbol)) / 2)) + 1
+      self:text(symbolX, y + 1, icon.symbol, icon.foreground, 0x1768A9, 10)
+      local label = unicode.sub(data.label, 1, 12)
+      local labelX = x + math.max(0, math.floor((12 - unicode.len(label)) / 2))
+      self:text(labelX, y + 4, label, colors.white, background, 12)
     end
-    self:fill(x, y, 17, 4, 0x4A9BDD)
-    self:fill(x + 1, y, 15, 2, 0x1768A9)
-    local symbolX = x + math.max(1, math.floor((17 - unicode.len(icon.symbol)) / 2))
-    self:text(symbolX, y, icon.symbol, icon.foreground, 0x1768A9, 15)
-    local labelX = x + math.max(0, math.floor((17 - unicode.len(icon.label)) / 2))
-    self:text(labelX, y + 4, icon.label, colors.black, nil, 17)
   end
 end
 
@@ -167,7 +194,7 @@ end
 function GUI:drawDesktop(config)
   self:refreshResolution()
   self:drawWallpaper()
-  self:drawIcons()
+  self:drawIcons(config)
   self:drawTitle()
 end
 
@@ -178,7 +205,14 @@ end
 function GUI:openWindow(app, title, state)
   local width = math.max(1, math.min(54, self.width - 2))
   local height = math.max(1, math.min(15, self.desktopBottom - 1))
-  local taskbarLabels = {system = "PC", folders = "DIR", settings = "CFG", terminal = "TERM"}
+  local taskbarLabels = {
+    system = "PC",
+    folders = "DIR",
+    settings = "CFG",
+    terminal = "TERM",
+    updater = "UPD",
+    shortcutManager = "RAC"
+  }
   local window = {
     app = app,
     title = title,
@@ -188,7 +222,8 @@ function GUI:openWindow(app, title, state)
     y = math.max(2, math.floor((self.desktopBottom - height) / 2)),
     width = width,
     height = height,
-    minimized = false
+    minimized = false,
+    maximized = false
   }
   table.insert(self.windows, window)
   return window
@@ -200,9 +235,10 @@ function GUI:drawAppWindow(window, config)
   self:fill(x + 1, y + 1, width, height, colors.black)
   self:fill(x, y, width, height, colors.panel)
   self:fill(x, y, width, 1, colors.navy)
-  self:text(x + 1, y, window.title, colors.white, colors.navy, width - 12)
-  self:text(x + width - 8, y, "[_]", colors.white, colors.navy, 3)
-  self:text(x + width - 4, y, "[X]", colors.white, 0x982D42, 3)
+  self:text(x + 1, y, window.title, colors.white, colors.navy, width - 11)
+  self:text(x + width - 9, y, "[_]", colors.white, colors.navy, 3)
+  self:text(x + width - 6, y, "[□]", colors.white, colors.navy, 3)
+  self:text(x + width - 3, y, "[X]", colors.white, 0x982D42, 3)
 
   local state = window.state
   if window.app == "system" then
@@ -233,7 +269,59 @@ function GUI:drawAppWindow(window, config)
       self:text(x + 2, y + 3 + index - first, state.lines[index], colors.white, nil, width - 4)
     end
     self:text(x + 2, y + height - 2, "> " .. state.input .. "_", colors.cyan, nil, width - 4)
+  elseif window.app == "updater" then
+    self:text(x + 2, y + 2, "Mise à jour de LeNoobInconnu OS", colors.cyan, nil, width - 4)
+    self:text(x + 2, y + 4, "Télécharge les 3 fichiers officiels puis vérifie leur syntaxe.",
+      colors.white, nil, width - 4)
+    self:text(x + 2, y + 5, "Les fichiers actuels sont conservés en cas d'erreur.",
+      colors.white, nil, width - 4)
+    local buttonLabel = state.busy and "[Téléchargement en cours]"
+      or (state.updated and "[Mise à jour terminée]"
+      or (state.confirmUpdate and "[Confirmer la mise à jour]" or "[Vérifier et mettre à jour]")
+      )
+    self:createButton(x + 2, y + 7, math.min(width - 4, unicode.len(buttonLabel) + 2), buttonLabel, false)
+    if state.message then self:text(x + 2, y + 9, state.message, colors.cyan, nil, width - 4) end
+  elseif window.app == "shortcutManager" then
+    self:text(x + 2, y + 2, "Gestion des raccourcis du bureau", colors.cyan, nil, width - 4)
+    for index, icon in ipairs(desktopIcons()) do
+      local data = iconData(icon, index, config, self.width, self.desktopBottom)
+      local marker = state.selected == icon.id and "> " or "  "
+      local status = data.hidden and " (retiré)" or ""
+      self:text(x + 2, y + 3 + index, marker .. data.label .. status,
+        colors.white, nil, width - 4)
+    end
+    local shortcuts = type(config.desktopIcons) == "table" and config.desktopIcons or {}
+    local selected = shortcuts[state.selected]
+    local hidden = type(selected) == "table" and selected.hidden == true
+    self:createButton(x + 2, y + 10, 16, "[Renommer]", false)
+    self:createButton(x + 20, y + 10, 18, hidden and "[Restaurer]" or "[Retirer]", false)
   end
+end
+
+function GUI:drawContextMenu()
+  local menu = self.contextMenu
+  if not menu then return end
+  local width = 24
+  local height = #menu.items + 2
+  local x = math.max(1, math.min(menu.x, self.width - width + 1))
+  local y = math.max(1, math.min(menu.y, self.desktopBottom - height + 1))
+  menu.x, menu.y, menu.width, menu.height = x, y, width, height
+  self:fill(x, y, width, height, colors.panel)
+  for index, item in ipairs(menu.items) do
+    self:text(x + 1, y + index, item.label, colors.white, colors.panel, width - 2)
+  end
+end
+
+function GUI:drawRenamePrompt()
+  local prompt = self.renamePrompt
+  if not prompt then return end
+  local width = math.min(40, self.width - 2)
+  local x = math.max(1, math.floor((self.width - width) / 2) + 1)
+  local y = math.max(1, math.floor((self.desktopBottom - 5) / 2))
+  self:fill(x, y, width, 5, colors.panel)
+  self:text(x + 2, y + 1, "Nouveau nom :", colors.cyan, colors.panel, width - 4)
+  self:text(x + 2, y + 2, prompt.value .. "_", colors.white, colors.panel, width - 4)
+  self:text(x + 2, y + 4, "Entrée : valider  |  Échap : annuler", colors.white, colors.panel, width - 4)
 end
 
 function GUI:drawTaskbar(config)
@@ -259,7 +347,7 @@ function GUI:drawTaskbar(config)
   self:text(self.width - 12, y + 2, os.date("%d/%m/%Y"), colors.white, colors.taskbar, 12)
 end
 
-function GUI:draw(config, game)
+function GUI:draw(config)
   self:drawDesktop(config)
   for _, window in ipairs(self.windows) do
     self:drawAppWindow(window, config)
@@ -271,8 +359,12 @@ function GUI:draw(config, game)
     local menuY = math.max(1, self.height - 3 - menuHeight)
     self.menu.x, self.menu.y = 1, menuY
     self.menu.width, self.menu.height = menuWidth, menuHeight
-    self:createMenu(1, menuY, menuWidth, menuHeight, self.menu.appItems, self.menu.powerItems)
+    self:createMenu(1, menuY, menuWidth, menuHeight, self.menu.appItems, self.menu.powerItems, config)
   end
+  self:drawContextMenu()
+  self:drawRenamePrompt()
 end
+
+return GUI
 
 return GUI
