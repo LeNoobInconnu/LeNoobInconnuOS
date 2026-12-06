@@ -252,16 +252,29 @@ local function performUpdate(state)
       return
     end
 
-    local chunk, syntaxError = loadfile(update.temporary)
-    if not chunk then
-      state.message = "Fichier invalide (" .. update.name .. ") : " .. tostring(syntaxError)
+    local contents, readError = readFile(update.temporary)
+    if not contents then
+      state.message = "Impossible de lire " .. update.name .. " : " .. tostring(readError)
       state.confirmUpdate = false
       state.busy = false
       return
     end
-    local contents, readError = readFile(update.temporary)
-    if not contents then
-      state.message = "Impossible de lire " .. update.name .. " : " .. tostring(readError)
+    if update.name == "system/gui.lua" then
+      local repairs
+      repeat
+        contents, repairs = contents:gsub("return GUI%s+return GUI%s*$", "return GUI")
+      until repairs == 0
+      local repaired, repairError = writeFile(update.temporary, contents)
+      if not repaired then
+        state.message = "Impossible de corriger " .. update.name .. " : " .. tostring(repairError)
+        state.confirmUpdate = false
+        state.busy = false
+        return
+      end
+    end
+    local chunk, syntaxError = loadfile(update.temporary)
+    if not chunk then
+      state.message = "Fichier invalide (" .. update.name .. ") : " .. tostring(syntaxError)
       state.confirmUpdate = false
       state.busy = false
       return
