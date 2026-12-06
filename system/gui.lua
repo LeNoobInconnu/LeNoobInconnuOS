@@ -277,7 +277,7 @@ function GUI:drawAppWindow(window, config)
     return
   elseif window.app == "store" then
     local listWidth = math.max(12, math.floor((width - 4) * 0.48))
-    local capacity = math.max(1, height - 8)
+    local capacity = math.max(1, height - 9)
     local apps = state.apps or {}
     self:text(x + 2, y + 2, "Applications disponibles sur GitHub", colors.cyan, nil, width - 4)
     if #apps == 0 then
@@ -299,16 +299,19 @@ function GUI:drawAppWindow(window, config)
         self:text(detailX, y + 6, selected.id .. ".lua", colors.white, nil, width - listWidth - 5)
       end
     end
-    self:createButton(x + 2, y + height - 2, math.min(17, width - 4), "[Actualiser]", false)
+
+    local buttonWidth = math.floor((width - 5) / 2)
+    local rightButtonX = x + 3 + buttonWidth
+    self:createButton(x + 2, y + height - 3, buttonWidth, "[Mettre a jour]", false)
+    self:createButton(rightButtonX, y + height - 3, width - 5 - buttonWidth, "[Desinstaller]", false)
+    self:createButton(x + 2, y + height - 2, buttonWidth, "[Actualiser]", false)
     local selected = apps[state.selected]
     local action = not selected and "[Indisponible]"
       or (state.installed and state.installed[selected.id] and "[Ouvrir]" or "[Telecharger]")
-    local actionX = x + math.max(20, math.floor(width / 2))
-    self:createButton(actionX, y + height - 2,
-      math.max(3, width - math.max(20, math.floor(width / 2)) - 2), action, false)
-    if state.message then self:text(x + 2, y + height - 4, state.message, colors.cyan, nil, width - 4) end
+    self:createButton(rightButtonX, y + height - 2, width - 5 - buttonWidth, action, false)
+    if state.message then self:text(x + 2, y + height - 5, state.message, colors.cyan, nil, width - 4) end
     if state.errors and #state.errors > 0 then
-      self:text(x + 2, y + height - 5, "Appli(s) ignoree(s) : " .. #state.errors, colors.white, nil, width - 4)
+      self:text(x + 2, y + height - 6, "Appli(s) ignoree(s) : " .. #state.errors, colors.white, nil, width - 4)
     end
   end
   if window.app == "system" then
