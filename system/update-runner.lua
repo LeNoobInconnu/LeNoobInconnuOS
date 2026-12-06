@@ -24,6 +24,41 @@ local updates = {
     target = ROOT .. "/system/config.lua",
     temporary = ROOT .. "/.update-config.lua",
     backup = ROOT .. "/.backup-config.lua"
+  },
+  {
+    name = "system/app_manager.lua",
+    url = "https://raw.githubusercontent.com/LeNoobInconnu/LeNoobInconnuOS/main/system/app_manager.lua",
+    target = ROOT .. "/system/app_manager.lua",
+    temporary = ROOT .. "/.update-app-manager.lua",
+    backup = ROOT .. "/.backup-app-manager.lua"
+  },
+  {
+    name = "system/store.lua",
+    url = "https://raw.githubusercontent.com/LeNoobInconnu/LeNoobInconnuOS/main/system/store.lua",
+    target = ROOT .. "/system/store.lua",
+    temporary = ROOT .. "/.update-store.lua",
+    backup = ROOT .. "/.backup-store.lua"
+  },
+  {
+    name = "system/update-runner.lua",
+    url = "https://raw.githubusercontent.com/LeNoobInconnu/LeNoobInconnuOS/main/system/update-runner.lua",
+    target = ROOT .. "/system/update-runner.lua",
+    temporary = ROOT .. "/.update-update-runner.lua",
+    backup = ROOT .. "/.backup-update-runner.lua"
+  },
+  {
+    name = "apps/catalog.lua",
+    url = "https://raw.githubusercontent.com/LeNoobInconnu/LeNoobInconnuOS/main/apps/catalog.lua",
+    target = ROOT .. "/apps/catalog.lua",
+    temporary = ROOT .. "/.update-catalog.lua",
+    backup = ROOT .. "/.backup-catalog.lua"
+  },
+  {
+    name = "apps/calculator.lua",
+    url = "https://raw.githubusercontent.com/LeNoobInconnu/LeNoobInconnuOS/main/apps/calculator.lua",
+    target = ROOT .. "/apps/calculator.lua",
+    temporary = ROOT .. "/.update-calculator.lua",
+    backup = ROOT .. "/.backup-calculator.lua"
   }
 }
 local commitMarker = ROOT .. "/.update-committed"
