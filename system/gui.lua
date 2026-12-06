@@ -28,13 +28,13 @@ function GUI.new()
     menu = nil,
     windows = {},
     selectedIcon = nil,
-    desktopBottom = height - 3
+    desktopBottom = math.max(1, height - 4)
   }, GUI)
 end
 
 function GUI:refreshResolution()
   self.width, self.height = gpu.getResolution()
-  self.desktopBottom = math.max(1, self.height - 3)
+  self.desktopBottom = math.max(1, self.height - 4)
   for _, window in ipairs(self.windows) do
     if window.maximized then
       window.x, window.y = 1, 2
@@ -81,7 +81,8 @@ function GUI:createButton(x, y, width, label, selected)
   if width < 3 then return end
   local background = selected and colors.navy or 0x204D70
   self:fill(x, y, width, 1, background)
-  self:text(x + 1, y, label, colors.white, background, width - 2)
+  local labelX = x + math.max(1, math.floor((width - unicode.len(label)) / 2))
+  self:text(labelX, y, label, colors.white, background, width - 2)
 end
 
 function GUI:createMenu(x, y, width, height, appItems, powerItems, config)
@@ -152,6 +153,17 @@ local function iconData(icon, index, config, screenWidth, desktopBottom)
   }
 end
 
+function GUI:snapIcon(x, y)
+  local gridX, gridY = 3, 4
+  local cellWidth, cellHeight = 14, 8
+  local iconWidth, iconHeight = 12, 6
+  local columns = math.max(1, math.floor((self.width - gridX - iconWidth) / cellWidth) + 1)
+  local rows = math.max(1, math.floor((self.desktopBottom - gridY - iconHeight) / cellHeight) + 1)
+  local column = math.max(0, math.min(columns - 1, math.floor((x - gridX + cellWidth / 2) / cellWidth)))
+  local row = math.max(0, math.min(rows - 1, math.floor((y - gridY + cellHeight / 2) / cellHeight)))
+  return gridX + column * cellWidth, gridY + row * cellHeight
+end
+
 function GUI:iconAt(x, y, config)
   local icons = desktopIcons()
   for index, icon in ipairs(icons) do
@@ -206,12 +218,12 @@ function GUI:openWindow(app, title, state)
   local width = math.max(1, math.min(54, self.width - 2))
   local height = math.max(1, math.min(15, self.desktopBottom - 1))
   local taskbarLabels = {
-    system = "PC",
-    folders = "DIR",
-    settings = "CFG",
-    terminal = "TERM",
-    updater = "UPD",
-    shortcutManager = "RAC"
+    system = "Poste PC",
+    folders = "Fichiers",
+    settings = "Réglages",
+    terminal = "Terminal",
+    updater = "Mise à jour",
+    shortcutManager = "Raccourcis"
   }
   local window = {
     app = app,
@@ -324,27 +336,48 @@ function GUI:drawRenamePrompt()
   self:text(x + 2, y + 4, "Entrée : valider  |  Échap : annuler", colors.white, colors.panel, width - 4)
 end
 
-function GUI:drawTaskbar(config)
-  local y = self.height - 2
-  self:fill(1, y, self.width, self.height - y + 1, colors.taskbar)
-  self:fill(1, y, self.width, 1, colors.border)
-  self:createButton(2, y + 1, 11, "Démarrer", self.menu ~= nil)
-
-  local nextX = 14
-  local rightLimit = math.max(nextX, self.width - 14)
+function GUI:getTaskbarLayout()
+  local status = (component.isAvailable("modem") and "WIFI" or "WIFI-")
+    .. " " .. os.date("%H:%M %d/%m/%Y")
+  local statusX = math.max(1, self.width - unicode.len(status) + 1)
+  local startX, startWidth = 2, 14
+  local nextX = startX + startWidth + 2
+  local buttons = {}
   for _, window in ipairs(self.windows) do
     local label = "[" .. window.taskbarLabel .. "]"
-    local labelWidth = unicode.len(label)
-    if nextX + labelWidth + 2 < rightLimit then
-      self:createButton(nextX, y + 1, labelWidth + 2, label, not window.minimized)
+    local buttonWidth = unicode.len(label) + 4
+    if nextX + buttonWidth < statusX then
+      buttons[#buttons + 1] = {
+        window = window,
+        label = label,
+        x = nextX,
+        width = buttonWidth
+      }
+      nextX = nextX + buttonWidth + 1
     end
-    nextX = nextX + labelWidth + 3
+  end
+  return {
+    y = self.height - 3,
+    status = status,
+    statusX = statusX,
+    startX = startX,
+    startWidth = startWidth,
+    buttons = buttons
+  }
+end
+
+function GUI:drawTaskbar()
+  local layout = self:getTaskbarLayout()
+  local y = layout.y
+  self:fill(1, y, self.width, self.height - y + 1, colors.taskbar)
+  self:fill(1, y, self.width, 1, colors.border)
+  self:createButton(layout.startX, y + 1, layout.startWidth, "Démarrer", self.menu ~= nil)
+  for _, button in ipairs(layout.buttons) do
+    self:createButton(button.x, y + 1, button.width, button.label, not button.window.minimized)
   end
 
-  self:text(self.width - 20, y + 1, component.isAvailable("modem") and "WIFI" or "WIFI-", colors.cyan,
-    colors.taskbar, 6)
-  self:text(self.width - 12, y + 1, os.date("%H:%M"), colors.white, colors.taskbar, 8)
-  self:text(self.width - 12, y + 2, os.date("%d/%m/%Y"), colors.white, colors.taskbar, 12)
+  self:text(layout.statusX, y + 1, layout.status, colors.white, colors.taskbar,
+    self.width - layout.statusX + 1)
 end
 
 function GUI:draw(config)
@@ -352,7 +385,7 @@ function GUI:draw(config)
   for _, window in ipairs(self.windows) do
     self:drawAppWindow(window, config)
   end
-  self:drawTaskbar(config)
+  self:drawTaskbar()
   if self.menu then
     local menuWidth = math.min(54, self.width)
     local menuHeight = math.min(18, math.max(1, self.height - 4))
