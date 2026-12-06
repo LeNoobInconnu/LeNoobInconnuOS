@@ -188,135 +188,64 @@ local function executeTerminal(state)
   while #state.lines > 50 do table.remove(state.lines, 1) end
 end
 
-local updateFiles = {
-  {
-    name = "main.lua",
-    url = "https://raw.githubusercontent.com/LeNoobInconnu/LeNoobInconnuOS/main/main.lua",
-    target = ROOT .. "/main.lua",
-    temporary = ROOT .. "/.update-main.lua",
-    marker = 'local GUI = require("system.gui")'
-  },
-  {
-    name = "system/gui.lua",
-    url = "https://raw.githubusercontent.com/LeNoobInconnu/LeNoobInconnuOS/main/system/gui.lua",
-    target = ROOT .. "/system/gui.lua",
-    temporary = ROOT .. "/.update-gui.lua",
-    marker = "return GUI"
-  },
-  {
-    name = "system/config.lua",
-    url = "https://raw.githubusercontent.com/LeNoobInconnu/LeNoobInconnuOS/main/system/config.lua",
-    target = ROOT .. "/system/config.lua",
-    temporary = ROOT .. "/.update-config.lua",
-    marker = "return Config"
-  }
-}
-
-local function readFile(path)
-  local file, openError = io.open(path, "r")
-  if not file then return nil, openError or ("Ouverture impossible : " .. path) end
-  local contents, readError = file:read("*a")
-  local closed, closeError = file:close()
-  if contents == nil then return nil, readError or ("Lecture impossible : " .. path) end
-  if not closed then return nil, closeError or ("Fermeture impossible : " .. path) end
-  return contents
-end
-
-local function writeFile(path, contents)
-  local file, openError = io.open(path, "w")
-  if not file then return nil, openError or ("Ouverture impossible : " .. path) end
-  local written, writeError = file:write(contents)
-  local closed, closeError = file:close()
-  if not written then return nil, writeError or ("Écriture impossible : " .. path) end
-  if not closed then return nil, closeError or ("Fermeture impossible : " .. path) end
-  return true
-end
-
 local function performUpdate(state)
   state.busy = true
-  local staged = {}
-  for index, update in ipairs(updateFiles) do
-    state.message = "Téléchargement " .. index .. "/3 : " .. update.name
-    draw()
-    filesystem.remove(update.temporary)
-    local commandOk, downloaded, downloadError = pcall(shell.execute,
-      'wget -f "' .. update.url .. '" "' .. update.temporary .. '"')
-    if not commandOk or not downloaded then
-      local reason = commandOk and downloadError or downloaded
-      state.message = "Échec du téléchargement de " .. update.name .. " : " .. tostring(reason or "wget a échoué.")
-      state.confirmUpdate = false
-      state.busy = false
-      return
-    end
-
-    local contents, readError = readFile(update.temporary)
-    if not contents then
-      state.message = "Impossible de lire " .. update.name .. " : " .. tostring(readError)
-      state.confirmUpdate = false
-      state.busy = false
-      return
-    end
-    if update.name == "system/gui.lua" then
-      local repairs
-      repeat
-        contents, repairs = contents:gsub("return GUI%s+return GUI%s*$", "return GUI")
-      until repairs == 0
-      local repaired, repairError = writeFile(update.temporary, contents)
-      if not repaired then
-        state.message = "Impossible de corriger " .. update.name .. " : " .. tostring(repairError)
-        state.confirmUpdate = false
-        state.busy = false
-        return
-      end
-    end
-    local chunk, syntaxError = loadfile(update.temporary)
-    if not chunk then
-      state.message = "Fichier invalide (" .. update.name .. ") : " .. tostring(syntaxError)
-      state.confirmUpdate = false
-      state.busy = false
-      return
-    end
-    if not contents:find(update.marker, 1, true) then
-      state.message = "Fichier incomplet ou inattendu : " .. update.name
-      state.confirmUpdate = false
-      state.busy = false
-      return
-    end
-    staged[index] = contents
+  local helper = ROOT .. "/.update-runner.lua"
+  local helperUrl = "https://raw.githubusercontent.com/LeNoobInconnu/LeNoobInconnuOS/main/system/update-runner.lua"
+  local function removeHelper()
+    if not filesystem.exists(helper) then return true end
+    local removed, removeError = filesystem.remove(helper)
+    if not removed then return nil, removeError end
+    return true
   end
 
-  local backups = {}
-  for index, update in ipairs(updateFiles) do
-    local contents, readError = readFile(update.target)
-    if not contents then
-      state.message = "Impossible de sauvegarder " .. update.name .. " : " .. tostring(readError)
-      state.confirmUpdate = false
-      state.busy = false
-      return
-    end
-    backups[index] = contents
+  state.message = "Téléchargement de l'assistant de mise à jour..."
+  draw()
+
+  local removed, removeError = removeHelper()
+  if not removed then
+    state.message = "Impossible de remplacer l'assistant : " .. tostring(removeError)
+    state.confirmUpdate = false
+    state.busy = false
+    return
+  end
+  local commandOk, downloaded, downloadError = pcall(shell.execute,
+    'wget -f "' .. helperUrl .. '" "' .. helper .. '"')
+  if not commandOk or not downloaded then
+    local reason = commandOk and downloadError or downloaded
+    state.message = "Échec du téléchargement de l'assistant : " .. tostring(reason or "wget a échoué.")
+    removed, removeError = removeHelper()
+    if not removed then state.message = state.message .. " | Nettoyage impossible : " .. tostring(removeError) end
+    state.confirmUpdate = false
+    state.busy = false
+    return
   end
 
-  for index, update in ipairs(updateFiles) do
-    local installed, installError = writeFile(update.target, staged[index])
-    if not installed then
-      local restoreErrors = {}
-      for restoreIndex, restoreUpdate in ipairs(updateFiles) do
-        local restored, restoreError = writeFile(restoreUpdate.target, backups[restoreIndex])
-        if not restored then
-          restoreErrors[#restoreErrors + 1] = restoreUpdate.name .. ": " .. tostring(restoreError)
-        end
-      end
-      state.message = "Installation échouée : " .. tostring(installError)
-      if #restoreErrors > 0 then state.message = state.message .. " | Restauration : " .. table.concat(restoreErrors, "; ") end
-      state.confirmUpdate = false
-      state.busy = false
-      return
-    end
+  local chunk, syntaxError = loadfile(helper)
+  if not chunk then
+    removed, removeError = removeHelper()
+    state.message = "Assistant de mise à jour invalide : " .. tostring(syntaxError)
+    if not removed then state.message = state.message .. " | Nettoyage impossible : " .. tostring(removeError) end
+    state.confirmUpdate = false
+    state.busy = false
+    return
   end
 
-  for _, update in ipairs(updateFiles) do filesystem.remove(update.temporary) end
+  state.message = "L'assistant installe les fichiers..."
+  draw()
+  local runOk, updated, updateError = pcall(shell.execute, 'lua "' .. helper .. '"')
+  removed, removeError = removeHelper()
+  if not runOk or not updated then
+    local reason = runOk and updateError or updated
+    state.message = "Échec de la mise à jour : " .. tostring(reason or "l'assistant a échoué.")
+    if not removed then state.message = state.message .. " | Nettoyage impossible : " .. tostring(removeError) end
+    state.confirmUpdate = false
+    state.busy = false
+    return
+  end
+
   state.message = "Mise à jour installée. Redémarrez pour l'utiliser."
+  if not removed then state.message = state.message .. " Nettoyage de l'assistant impossible : " .. tostring(removeError) end
   state.confirmUpdate = false
   state.updated = true
   state.busy = false
