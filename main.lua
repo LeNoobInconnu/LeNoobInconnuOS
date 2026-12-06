@@ -347,7 +347,7 @@ local function installStoreApp(state, entry)
     return
   end
   state.installed = installedAppsNow
-  state.message = entry.name .. " installée. Ouvre son icône sur le bureau pour la lancer."
+  state.message = entry.name .. (hadPrevious and " mise à jour." or " installée.")
 end
 
 openWindow = function(app)
@@ -666,35 +666,35 @@ end
 local function handleAppTouch(window, x, y)
   local relativeX, relativeY = x - window.x, y - window.y
   if window.app == "store" then
-    local capacity = math.max(1, window.height - 9)
-    local visible = math.min(capacity, #(window.state.apps or {}))
-    local buttonWidth = math.floor((window.width - 5) / 2)
-    local rightButtonStart = 3 + buttonWidth
-    if relativeY >= 3 and relativeY < 3 + visible then
-      local first = math.max(1, math.min(window.state.selected, #window.state.apps) - capacity + 1)
-      window.state.selected = first + relativeY - 3
-    elseif relativeY == window.height - 3 then
-      local entry = window.state.apps[window.state.selected]
-      if relativeX < rightButtonStart then
-        if entry and window.state.installed[entry.id] then
-          installStoreApp(window.state, entry)
-        else
-          window.state.message = "Installe d'abord cette application."
-        end
-      elseif entry then
-        uninstallStoreApp(window.state, entry)
-      end
+    local layout = gui:getStoreLayout(window)
+    window.state.page = layout.page
+    if relativeY == 2 and relativeX >= window.width - 16 and relativeX < window.width - 2 then
+      refreshStore(window.state)
     elseif relativeY == window.height - 2 then
-      if relativeX < rightButtonStart then
-        refreshStore(window.state)
-      else
-        local entry = window.state.apps[window.state.selected]
-        if entry then
-          if window.state.installed[entry.id] then
+      if relativeX >= window.width - 8 and relativeX < window.width - 1 then
+        window.state.page = math.min(layout.page + 1, layout.pageCount)
+      elseif relativeX >= window.width - 16 and relativeX < window.width - 9 then
+        window.state.page = math.max(layout.page - 1, 1)
+      end
+    elseif relativeY >= layout.cardTop then
+      local cardOffset = math.floor((relativeY - layout.cardTop) / layout.cardStride)
+      local index = layout.first + cardOffset
+      local cardY = layout.cardTop + cardOffset * layout.cardStride
+      local entry = window.state.apps[index]
+      if entry and index <= layout.last and relativeY < cardY + 5 then
+        window.state.selected = index
+        local installed = window.state.installed and window.state.installed[entry.id]
+        local onActionButton = relativeX >= layout.actionX and relativeX < window.width - 2
+        if onActionButton and relativeY == cardY + 1 then
+          if installed then
             openWindow(entry.id)
           else
             installStoreApp(window.state, entry)
           end
+        elseif installed and onActionButton and relativeY == cardY + 2 then
+          installStoreApp(window.state, entry)
+        elseif installed and onActionButton and relativeY == cardY + 3 then
+          uninstallStoreApp(window.state, entry)
         end
       end
     end
