@@ -229,8 +229,12 @@ function GUI:createDesktop(config)
 end
 
 function GUI:openWindow(app, title, state)
-  local width = math.max(1, math.min(54, self.width - 2))
-  local height = math.max(1, math.min(15, self.desktopBottom - 1))
+  local isStore = app == "store"
+  local normalWidth = math.max(1, math.min(54, self.width - 2))
+  local normalHeight = math.max(1, math.min(15, self.desktopBottom - 1))
+  local width = isStore and self.width or normalWidth
+  local height = isStore and math.max(1, self.desktopBottom - 1)
+    or normalHeight
   local taskbarLabels = {
     system = "Poste PC",
     folders = "Fichiers",
@@ -245,19 +249,45 @@ function GUI:openWindow(app, title, state)
     title = title,
     taskbarLabel = taskbarLabels[app] or title,
     state = state or {},
-    x = math.max(1, math.floor((self.width - width) / 2) + 1),
-    y = math.max(2, math.floor((self.desktopBottom - height) / 2)),
+    x = isStore and 1 or math.max(1, math.floor((self.width - width) / 2) + 1),
+    y = isStore and 2 or math.max(2, math.floor((self.desktopBottom - height) / 2)),
     width = width,
     height = height,
     minimized = false,
-    maximized = false
+    maximized = isStore
   }
+  if isStore then
+    window.restoreGeometry = {
+      x = math.max(1, math.floor((self.width - normalWidth) / 2) + 1),
+      y = math.max(2, math.floor((self.desktopBottom - normalHeight) / 2)),
+      width = normalWidth,
+      height = normalHeight
+    }
+  end
   table.insert(self.windows, window)
   return window
 end
 
 function GUI:setApplicationIcons(applications)
   self.applicationIcons = applications or {}
+end
+
+function GUI:getStoreLayout(window)
+  local apps = window.state.apps or {}
+  local cardsPerPage = math.max(1, math.floor((window.height - 7) / 6))
+  local pageCount = math.max(1, math.ceil(#apps / cardsPerPage))
+  local page = math.max(1, math.min(window.state.page or 1, pageCount))
+  return {
+    cardTop = 4,
+    cardStride = 6,
+    cardsPerPage = cardsPerPage,
+    page = page,
+    pageCount = pageCount,
+    first = (page - 1) * cardsPerPage + 1,
+    last = math.min(#apps, page * cardsPerPage),
+    actionX = window.width - 20,
+    actionWidth = 18
+  }
 end
 
 function GUI:drawAppWindow(window, config)
@@ -276,43 +306,43 @@ function GUI:drawAppWindow(window, config)
     window.appModule.draw(self, window, state)
     return
   elseif window.app == "store" then
-    local listWidth = math.max(12, math.floor((width - 4) * 0.48))
-    local capacity = math.max(1, height - 9)
+    local layout = self:getStoreLayout(window)
     local apps = state.apps or {}
-    self:text(x + 2, y + 2, "Applications disponibles sur GitHub", colors.cyan, nil, width - 4)
+    self:text(x + 2, y + 2,
+      "Catalogue d'applications - " .. #apps .. " app(s) - Page " .. layout.page .. "/" .. layout.pageCount,
+      colors.cyan, nil, width - 22)
+    self:createButton(x + width - 16, y + 2, 14, "[Actualiser]", false)
     if #apps == 0 then
-      self:text(x + 2, y + 4, state.message or "Aucune application trouvee.", colors.white, nil, width - 4)
+      self:text(x + 2, y + 5, state.message or "Aucune application trouvee.", colors.white, nil, width - 4)
     else
-      local first = math.max(1, math.min(state.selected, #apps) - capacity + 1)
-      for index = first, math.min(#apps, first + capacity - 1) do
+      for index = layout.first, layout.last do
         local app = apps[index]
         local installed = state.installed and state.installed[app.id]
-        local marker = state.selected == index and "> " or "  "
-        local suffix = installed and " [installee]" or " [disponible]"
-        self:text(x + 2, y + 3 + index - first, marker .. app.name .. suffix,
-          state.selected == index and colors.cyan or colors.white, nil, listWidth)
-      end
-      local selected = apps[state.selected]
-      if selected then
-        local detailX = x + 3 + listWidth
-        self:text(detailX, y + 4, selected.name, colors.cyan, nil, width - listWidth - 5)
-        self:text(detailX, y + 6, selected.id .. ".lua", colors.white, nil, width - listWidth - 5)
+        local cardY = y + layout.cardTop + (index - layout.first) * layout.cardStride
+        local cardColor = state.selected == index and 0x204D70 or colors.panel
+        local actionX = x + layout.actionX
+        self:fill(x + 2, cardY, width - 4, 5, cardColor)
+        self:fill(x + 2, cardY, width - 4, 1, state.selected == index and colors.blue or colors.navy)
+        self:text(x + 4, cardY + 1, app.name, colors.cyan, nil, layout.actionX - 6)
+        local description = app.description
+          or (installed and installed.description)
+          or ("Application pour LeNoobInconnuOS : " .. app.name .. ".")
+        self:text(x + 4, cardY + 2, description, colors.white, nil, layout.actionX - 6)
+        self:text(x + 4, cardY + 3, app.id .. ".lua", colors.night, nil, layout.actionX - 6)
+
+        self:createButton(actionX, cardY + 1, layout.actionWidth,
+          installed and "[Ouvrir]" or "[Installer]", false)
+        if installed then
+          self:createButton(actionX, cardY + 2, layout.actionWidth, "[Mettre à jour]", false)
+          self:createButton(actionX, cardY + 3, layout.actionWidth, "[Désinstaller]", false)
+        end
       end
     end
 
-    local buttonWidth = math.floor((width - 5) / 2)
-    local rightButtonX = x + 3 + buttonWidth
-    self:createButton(x + 2, y + height - 3, buttonWidth, "[Mettre a jour]", false)
-    self:createButton(rightButtonX, y + height - 3, width - 5 - buttonWidth, "[Desinstaller]", false)
-    self:createButton(x + 2, y + height - 2, buttonWidth, "[Actualiser]", false)
-    local selected = apps[state.selected]
-    local action = not selected and "[Indisponible]"
-      or (state.installed and state.installed[selected.id] and "[Ouvrir]" or "[Telecharger]")
-    self:createButton(rightButtonX, y + height - 2, width - 5 - buttonWidth, action, false)
-    if state.message then self:text(x + 2, y + height - 5, state.message, colors.cyan, nil, width - 4) end
-    if state.errors and #state.errors > 0 then
-      self:text(x + 2, y + height - 6, "Appli(s) ignoree(s) : " .. #state.errors, colors.white, nil, width - 4)
-    end
+    self:text(x + 2, y + height - 2,
+      state.message or (layout.page .. " / " .. layout.pageCount .. " pages"), colors.cyan, nil, width - 22)
+    self:createButton(x + width - 16, y + height - 2, 7, "[<]", false)
+    self:createButton(x + width - 8, y + height - 2, 7, "[>]", false)
   end
   if window.app == "system" then
     self:text(x + 2, y + 2, "Informations du systeme", colors.cyan)
