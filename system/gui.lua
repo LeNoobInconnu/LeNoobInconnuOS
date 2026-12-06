@@ -77,9 +77,9 @@ function GUI:text(x, y, value, foreground, background, maxWidth)
   gpu.set(x, y, value)
 end
 
-function GUI:createButton(x, y, width, label, selected)
+function GUI:createButton(x, y, width, label, selected, buttonColor)
   if width < 3 then return end
-  local background = selected and colors.navy or 0x204D70
+  local background = buttonColor or (selected and colors.navy or 0x204D70)
   self:fill(x, y, width, 1, background)
   local labelX = x + math.max(1, math.floor((width - unicode.len(label)) / 2))
   self:text(labelX, y, label, colors.white, background, width - 2)
@@ -278,7 +278,7 @@ function GUI:getStoreLayout(window)
   local pageCount = math.max(1, math.ceil(#apps / cardsPerPage))
   local page = math.max(1, math.min(window.state.page or 1, pageCount))
   return {
-    cardTop = 4,
+    cardTop = 5,
     cardStride = 6,
     cardsPerPage = cardsPerPage,
     page = page,
@@ -309,40 +309,51 @@ function GUI:drawAppWindow(window, config)
     local layout = self:getStoreLayout(window)
     local apps = state.apps or {}
     self:text(x + 2, y + 2,
-      "Catalogue d'applications - " .. #apps .. " app(s) - Page " .. layout.page .. "/" .. layout.pageCount,
+      "LNI STORE  |  " .. #apps .. " applications  |  Page " .. layout.page .. "/" .. layout.pageCount,
       colors.cyan, nil, width - 22)
-    self:createButton(x + width - 16, y + 2, 14, "[Actualiser]", false)
+    self:text(x + 2, y + 3, "Installez, ouvrez ou gerez vos applications.", colors.night, nil, width - 22)
+    self:createButton(x + width - 16, y + 2, 14, "[Actualiser]", false, 0x176B86)
     if #apps == 0 then
-      self:text(x + 2, y + 5, state.message or "Aucune application trouvee.", colors.white, nil, width - 4)
+      self:text(x + 2, y + 6, state.message or "Aucune application trouvee.", colors.white, nil, width - 4)
     else
       for index = layout.first, layout.last do
         local app = apps[index]
         local installed = state.installed and state.installed[app.id]
+        local displayName = installed and installed.name or app.name
         local cardY = y + layout.cardTop + (index - layout.first) * layout.cardStride
-        local cardColor = state.selected == index and 0x204D70 or colors.panel
+        local cardColor = state.selected == index and 0x1B5480 or 0x183850
+        local accentColor = state.selected == index and colors.cyan or 0x397FA8
         local actionX = x + layout.actionX
         self:fill(x + 2, cardY, width - 4, 5, cardColor)
-        self:fill(x + 2, cardY, width - 4, 1, state.selected == index and colors.blue or colors.navy)
-        self:text(x + 4, cardY + 1, app.name, colors.cyan, nil, layout.actionX - 6)
-        local description = app.description
-          or (installed and installed.description)
-          or ("Application pour LeNoobInconnuOS : " .. app.name .. ".")
+        self:fill(x + 2, cardY, width - 4, 1, accentColor)
+        self:fill(x + 2, cardY + 1, 1, 3, accentColor)
+        self:fill(x + 2, cardY + 4, width - 4, 1, 0x244D68)
+        self:text(x + 4, cardY + 1, displayName, colors.white, nil, layout.actionX - 6)
+        local description = (installed and installed.description)
+          or app.description
+          or (displayName .. " pour LeNoobInconnuOS.")
         self:text(x + 4, cardY + 2, description, colors.white, nil, layout.actionX - 6)
-        self:text(x + 4, cardY + 3, app.id .. ".lua", colors.night, nil, layout.actionX - 6)
+        local details = app.id .. ".lua"
+        if installed then
+          details = details .. "  |  v" .. tostring(installed.version or "?") .. "  |  INSTALLEE"
+        else
+          details = details .. "  |  DISPONIBLE"
+        end
+        self:text(x + 4, cardY + 3, details, colors.night, nil, layout.actionX - 6)
 
         self:createButton(actionX, cardY + 1, layout.actionWidth,
-          installed and "[Ouvrir]" or "[Installer]", false)
+          installed and "[Ouvrir]" or "[Installer]", false, 0x167A4A)
         if installed then
-          self:createButton(actionX, cardY + 2, layout.actionWidth, "[Mettre à jour]", false)
-          self:createButton(actionX, cardY + 3, layout.actionWidth, "[Désinstaller]", false)
+          self:createButton(actionX, cardY + 2, layout.actionWidth, "[Mettre à jour]", false, 0x176B86)
+          self:createButton(actionX, cardY + 3, layout.actionWidth, "[Désinstaller]", false, 0x8B3040)
         end
       end
     end
 
     self:text(x + 2, y + height - 2,
       state.message or (layout.page .. " / " .. layout.pageCount .. " pages"), colors.cyan, nil, width - 22)
-    self:createButton(x + width - 16, y + height - 2, 7, "[<]", false)
-    self:createButton(x + width - 8, y + height - 2, 7, "[>]", false)
+    self:createButton(x + width - 16, y + height - 2, 7, "[<]", false, 0x334A60)
+    self:createButton(x + width - 8, y + height - 2, 7, "[>]", false, 0x334A60)
   end
   if window.app == "system" then
     self:text(x + 2, y + 2, "Informations du systeme", colors.cyan)
