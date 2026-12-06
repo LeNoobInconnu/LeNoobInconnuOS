@@ -273,8 +273,43 @@ function GUI:drawAppWindow(window, config)
 
   local state = window.state
   if window.appModule then
-    window.appModule.draw(self, window, state, window.appContext, config)
+    window.appModule.draw(self, window, state)
     return
+  elseif window.app == "store" then
+    local listWidth = math.max(12, math.floor((width - 4) * 0.48))
+    local capacity = math.max(1, height - 8)
+    local apps = state.apps or {}
+    self:text(x + 2, y + 2, "Applications disponibles sur GitHub", colors.cyan, nil, width - 4)
+    if #apps == 0 then
+      self:text(x + 2, y + 4, state.message or "Aucune application trouvee.", colors.white, nil, width - 4)
+    else
+      local first = math.max(1, math.min(state.selected, #apps) - capacity + 1)
+      for index = first, math.min(#apps, first + capacity - 1) do
+        local app = apps[index]
+        local installed = state.installed and state.installed[app.id]
+        local marker = state.selected == index and "> " or "  "
+        local suffix = installed and " [installee]" or " [disponible]"
+        self:text(x + 2, y + 3 + index - first, marker .. app.name .. suffix,
+          state.selected == index and colors.cyan or colors.white, nil, listWidth)
+      end
+      local selected = apps[state.selected]
+      if selected then
+        local detailX = x + 3 + listWidth
+        self:text(detailX, y + 4, selected.name, colors.cyan, nil, width - listWidth - 5)
+        self:text(detailX, y + 6, selected.id .. ".lua", colors.white, nil, width - listWidth - 5)
+      end
+    end
+    self:createButton(x + 2, y + height - 2, math.min(17, width - 4), "[Actualiser]", false)
+    local selected = apps[state.selected]
+    local action = not selected and "[Indisponible]"
+      or (state.installed and state.installed[selected.id] and "[Ouvrir]" or "[Telecharger]")
+    local actionX = x + math.max(20, math.floor(width / 2))
+    self:createButton(actionX, y + height - 2,
+      math.max(3, width - math.max(20, math.floor(width / 2)) - 2), action, false)
+    if state.message then self:text(x + 2, y + height - 4, state.message, colors.cyan, nil, width - 4) end
+    if state.errors and #state.errors > 0 then
+      self:text(x + 2, y + height - 5, "Appli(s) ignoree(s) : " .. #state.errors, colors.white, nil, width - 4)
+    end
   end
   if window.app == "system" then
     self:text(x + 2, y + 2, "Informations du systeme", colors.cyan)
