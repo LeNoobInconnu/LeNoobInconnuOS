@@ -21,9 +21,6 @@ local function ensureDirectory(path)
 end
 
 ensureDirectory("/home/LeNoobInconnu/config")
-ensureDirectory("/home/LeNoobInconnu/Documents")
-ensureDirectory("/home/LeNoobInconnu/Telechargements")
-ensureDirectory("/home/LeNoobInconnu/Corbeille")
 
 local ok, err = Config.load()
 if not ok then error(err) end
@@ -216,22 +213,22 @@ local updateFiles = {
 }
 
 local function readFile(path)
-  local file, openError = io.open(path, "rb")
-  if not file then return nil, openError end
+  local file, openError = io.open(path, "r")
+  if not file then return nil, openError or ("Ouverture impossible : " .. path) end
   local contents, readError = file:read("*a")
   local closed, closeError = file:close()
-  if not contents then return nil, readError or "Lecture du fichier impossible." end
-  if not closed then return nil, closeError end
+  if contents == nil then return nil, readError or ("Lecture impossible : " .. path) end
+  if not closed then return nil, closeError or ("Fermeture impossible : " .. path) end
   return contents
 end
 
 local function writeFile(path, contents)
-  local file, openError = io.open(path, "wb")
-  if not file then return nil, openError end
+  local file, openError = io.open(path, "w")
+  if not file then return nil, openError or ("Ouverture impossible : " .. path) end
   local written, writeError = file:write(contents)
   local closed, closeError = file:close()
-  if not written then return nil, writeError end
-  if not closed then return nil, closeError end
+  if not written then return nil, writeError or ("Écriture impossible : " .. path) end
+  if not closed then return nil, closeError or ("Fermeture impossible : " .. path) end
   return true
 end
 
@@ -564,23 +561,18 @@ local function handleTouch(x, y, button)
     end
     return
   end
-  local taskbarY = gui.height - 2
+  local taskbarY = gui.height - 3
   if y >= taskbarY then
-    if x >= 2 and x <= 12 then
+    local taskbar = gui:getTaskbarLayout()
+    if x >= taskbar.startX and x < taskbar.startX + taskbar.startWidth then
       gui.menu = {appItems = menuApps, powerItems = powerItems}
     else
-      local nextX = 14
-      local rightLimit = math.max(nextX, gui.width - 14)
-      for _, window in ipairs(gui.windows) do
-        local labelWidth = unicode.len("[" .. window.taskbarLabel .. "]")
-        if nextX + labelWidth + 2 < rightLimit then
-          if x >= nextX and x < nextX + labelWidth + 2 then
-            window.minimized = not window.minimized
-            bringToFront(window)
-            break
-          end
+      for _, button in ipairs(taskbar.buttons) do
+        if x >= button.x and x < button.x + button.width then
+          button.window.minimized = not button.window.minimized
+          bringToFront(button.window)
+          break
         end
-        nextX = nextX + labelWidth + 3
       end
     end
     return
@@ -669,8 +661,7 @@ local function runDesktop()
       draw()
     elseif name == "drag" and draggingIcon then
       local shortcut = shortcutState(draggingIcon.id)
-      local nextX = math.max(1, math.min(gui.width - 11, a - draggingIcon.offsetX))
-      local nextY = math.max(2, math.min(gui.desktopBottom - 5, b - draggingIcon.offsetY))
+      local nextX, nextY = gui:snapIcon(a - draggingIcon.offsetX, b - draggingIcon.offsetY)
       if shortcut.x ~= nextX or shortcut.y ~= nextY then
         shortcut.x, shortcut.y = nextX, nextY
         draggingIcon.moved = true
