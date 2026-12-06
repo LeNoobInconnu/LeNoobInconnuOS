@@ -11,6 +11,7 @@ local defaults = {
   username = "Administrateur",
   password = "admin",
   timezoneOffset = 0,
+  storeRepository = "LeNoobInconnu/LeNoobInconnuOS",
   desktopIcons = {}
 }
 
