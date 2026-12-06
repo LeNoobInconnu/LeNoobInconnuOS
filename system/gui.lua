@@ -366,5 +366,3 @@ function GUI:draw(config)
 end
 
 return GUI
-
-return GUI
