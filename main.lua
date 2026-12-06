@@ -31,34 +31,31 @@ local gui = GUI.new()
 local dragging = nil
 local dragOffsetX, dragOffsetY = 0, 0
 local selectedIcon, lastIconClick, lastIconClickTime = nil, nil, 0
-local randomSeed = os.time()
-math.randomseed(randomSeed)
 
 local desktopApps = {
   system = {title = "Poste de travail"},
   folders = {title = "Dossiers"},
   settings = {title = "Paramètres"},
-  terminal = {title = "Terminal"},
-  minecraft = {title = "Minecraft"}
+  terminal = {title = "Terminal"}
 }
 
-local menuItems = {
-  {label = "Snake", action = "snake"},
-  {label = "Poste de travail", action = "system"},
-  {label = "Dossiers", action = "folders"},
-  {label = "Paramètres", action = "settings"},
-  {label = "Terminal", action = "terminal"},
-  {label = "Minecraft", action = "minecraft"},
+local menuApps = {
+  {label = "Poste de travail", shortLabel = "PC", symbol = "PC", action = "system"},
+  {label = "Fichiers", shortLabel = "Fichiers", symbol = "DIR", action = "folders"},
+  {label = "Terminal", shortLabel = "Terminal", symbol = ">_", action = "terminal"},
+  {label = "Paramètres", shortLabel = "Réglages", symbol = "CFG", action = "settings"}
+}
+
+local powerItems = {
   {label = "Redémarrer", action = "restart"},
-  {label = "Arrêter", action = "shutdown"},
+  {label = "Éteindre", action = "shutdown"},
   {label = "Quitter vers OpenOS", action = "exit"}
 }
 
-local snake = nil
 local loggedIn = true
 
 local function draw()
-  gui:draw(config, snake)
+  gui:draw(config)
 end
 
 local function bringToFront(window)
@@ -91,34 +88,6 @@ local function refreshFolder(state)
 end
 
 local function openWindow(app)
-  if app == "snake" then
-    if snake then
-      snake.window.minimized = false
-      bringToFront(snake.window)
-      return snake.window
-    end
-    local window = gui:openSnake()
-    local centerX, centerY = math.floor(window.cols / 2), math.floor(window.rows / 2)
-    snake = {
-      window = window,
-      snake = {
-        {x = centerX, y = centerY},
-        {x = centerX - 1, y = centerY},
-        {x = centerX - 2, y = centerY}
-      },
-      direction = {x = 1, y = 0},
-      nextDirection = {x = 1, y = 0},
-      score = 0,
-      highScore = tonumber(config.snakeHighScore) or 0,
-      paused = false,
-      over = false,
-      won = false,
-      interval = 0.22,
-      nextMove = computer.uptime() + 0.22
-    }
-    return window
-  end
-
   for _, window in ipairs(gui.windows) do
     if window.app == app then
       window.minimized = false
@@ -145,68 +114,8 @@ local function closeWindow(window)
   for index, item in ipairs(gui.windows) do
     if item == window then
       table.remove(gui.windows, index)
-      if snake and snake.window == window then snake = nil end
       return
     end
-  end
-end
-
-local function placeFood(game)
-  if #game.snake >= game.window.cols * game.window.rows then
-    game.won, game.over = true, true
-    return
-  end
-  repeat
-    game.food = {x = math.random(1, game.window.cols), y = math.random(1, game.window.rows)}
-    for _, segment in ipairs(game.snake) do
-      if segment.x == game.food.x and segment.y == game.food.y then
-        game.food = nil
-        break
-      end
-    end
-  until game.food
-end
-
-local function setSnakeDirection(dx, dy)
-  if not snake or snake.over then return end
-  if dx == -snake.direction.x and dy == -snake.direction.y then return end
-  snake.nextDirection = {x = dx, y = dy}
-end
-
-local function moveSnake()
-  local game = snake
-  if not game or game.paused or game.over or game.window.minimized then return end
-  game.direction = game.nextDirection
-  local head = game.snake[1]
-  local nextHead = {x = head.x + game.direction.x, y = head.y + game.direction.y}
-  if nextHead.x < 1 or nextHead.x > game.window.cols
-    or nextHead.y < 1 or nextHead.y > game.window.rows then
-    game.over = true
-    return
-  end
-
-  local eating = nextHead.x == game.food.x and nextHead.y == game.food.y
-  local bodyLimit = eating and #game.snake or #game.snake - 1
-  for index = 1, bodyLimit do
-    local segment = game.snake[index]
-    if segment.x == nextHead.x and segment.y == nextHead.y then
-      game.over = true
-      return
-    end
-  end
-
-  table.insert(game.snake, 1, nextHead)
-  if eating then
-    game.score = game.score + 1
-    if game.score > game.highScore then
-      game.highScore = game.score
-      local saved, saveError = Config.set("snakeHighScore", game.highScore)
-      if not saved then error("Impossible d'enregistrer le meilleur score : " .. tostring(saveError)) end
-    end
-    game.interval = math.max(0.08, 0.22 - math.floor(game.score / 5) * 0.02)
-    placeFood(game)
-  else
-    table.remove(game.snake)
   end
 end
 
@@ -242,8 +151,7 @@ local function executeTerminal(state)
   while #state.lines > 50 do table.remove(state.lines, 1) end
 end
 
-local function activateMenuItem(index)
-  local item = menuItems[index]
+local function activateMenuItem(item)
   if not item then return end
   gui.menu = nil
   if item.action == "restart" then
@@ -253,19 +161,41 @@ local function activateMenuItem(index)
   elseif item.action == "exit" then
     loggedIn = false
     gui.windows = {}
-    snake = nil
   else
     openWindow(item.action)
   end
 end
 
 local function handleMenuTouch(x, y)
-  local menuY = math.max(1, gui.height - 3 - (#menuItems + 2))
-  if x >= 1 and x <= 27 and y > menuY and y <= menuY + #menuItems then
-    activateMenuItem(y - menuY)
+  local menu = gui.menu
+  local sidebarWidth = math.min(20, math.max(12, math.floor(menu.width * 0.38)))
+  if x >= menu.x and x < menu.x + sidebarWidth then
+    for index, item in ipairs(menuApps) do
+      if y == menu.y + 3 + index then
+        activateMenuItem(item)
+        return
+      end
+    end
+    for index, item in ipairs(powerItems) do
+      if y == menu.y + menu.height - 4 + index then
+        activateMenuItem(item)
+        return
+      end
+    end
   else
-    gui.menu = nil
+    local panelX = menu.x + sidebarWidth + 2
+    local tileWidth = math.min(13, math.max(7, math.floor((menu.width - sidebarWidth - 5) / 2)))
+    for index, item in ipairs(menuApps) do
+      local column = (index - 1) % 2
+      local row = math.floor((index - 1) / 2)
+      local tileX, tileY = panelX + column * (tileWidth + 1), menu.y + 3 + row * 5
+      if x >= tileX and x < tileX + tileWidth and y >= tileY and y < tileY + 4 then
+        activateMenuItem(item)
+        return
+      end
+    end
   end
+  gui.menu = nil
 end
 
 local function hitWindow(x, y)
@@ -285,7 +215,7 @@ local function parentPath(path)
 end
 
 local function handleAppTouch(window, x, y)
-  local relativeX, relativeY = x - window.x, y - window.y
+  local relativeY = y - window.y
   if window.app == "folders" then
     if relativeY == 3 then
       window.state.path = parentPath(window.state.path)
@@ -299,15 +229,6 @@ local function handleAppTouch(window, x, y)
         refreshFolder(window.state)
       end
     end
-  elseif window.app == "settings" and relativeY == 10 then
-    local volume = tonumber(config.volume) or 70
-    if relativeX >= 2 and relativeX <= 9 then
-      config.volume = math.max(0, volume - 5)
-    elseif relativeX >= 11 and relativeX <= 18 then
-      config.volume = math.min(100, volume + 5)
-    end
-    local saved, saveError = Config.set("volume", config.volume)
-    if not saved then window.state.message = "Erreur de sauvegarde : " .. tostring(saveError) end
   end
 end
 
@@ -325,22 +246,6 @@ local function handleWindowTouch(x, y)
       dragging = window
       dragOffsetX, dragOffsetY = relativeX, y - window.y
     end
-  elseif window.app == "snake" then
-    if y == window.y + window.height - 2 then
-      if relativeX <= 4 then setSnakeDirection(-1, 0)
-      elseif relativeX <= 7 then setSnakeDirection(0, 1)
-      elseif relativeX <= 10 then setSnakeDirection(0, -1)
-      elseif relativeX <= 13 then setSnakeDirection(1, 0)
-      else snake.paused = not snake.paused end
-    elseif y >= window.y + 4 and y < window.y + window.height - 3 then
-      local centerX = window.x + math.floor(window.width / 2)
-      local centerY = window.y + math.floor(window.height / 2)
-      if math.abs(x - centerX) > math.abs(y - centerY) then
-        setSnakeDirection(x < centerX and -1 or 1, 0)
-      else
-        setSnakeDirection(0, y < centerY and -1 or 1)
-      end
-    end
   else
     handleAppTouch(window, x, y)
   end
@@ -354,16 +259,14 @@ local function handleTouch(x, y)
   end
   local taskbarY = gui.height - 2
   if y >= taskbarY then
-    if x <= 8 then
-      gui.menu = {items = menuItems}
-    elseif x >= 10 and x <= 18 then
-      openWindow("snake")
+    if x >= 2 and x <= 12 then
+      gui.menu = {appItems = menuApps, powerItems = powerItems}
     else
-      local nextX = 20
-      local rightLimit = math.max(nextX, gui.width - 17)
+      local nextX = 14
+      local rightLimit = math.max(nextX, gui.width - 14)
       for _, window in ipairs(gui.windows) do
         local labelWidth = unicode.len("[" .. window.taskbarLabel .. "]")
-        if nextX + labelWidth < rightLimit then
+        if nextX + labelWidth + 2 < rightLimit then
           if x >= nextX and x < nextX + labelWidth + 2 then
             window.minimized = not window.minimized
             bringToFront(window)
@@ -398,31 +301,15 @@ local function handleKey(char, code)
     if char == 27 or code == 1 then
       gui.menu = nil
     elseif char and char >= 49 and char <= 57 then
-      activateMenuItem(char - 48)
+      local item = menuApps[char - 48] or powerItems[char - 52]
+      activateMenuItem(item)
     end
     return
   end
 
   local active = gui.windows[#gui.windows]
   if not active then return end
-  if active.app == "snake" then
-    if char == 27 or code == 1 then
-      closeWindow(active)
-    elseif code == 200 or char == 119 or char == 87 then
-      setSnakeDirection(0, -1)
-    elseif code == 208 or char == 115 or char == 83 then
-      setSnakeDirection(0, 1)
-    elseif code == 203 or char == 97 or char == 65 then
-      setSnakeDirection(-1, 0)
-    elseif code == 205 or char == 100 or char == 68 then
-      setSnakeDirection(1, 0)
-    elseif char == 32 or char == 112 or char == 80 then
-      snake.paused = not snake.paused
-    elseif char == 114 or char == 82 then
-      closeWindow(active)
-      openWindow("snake")
-    end
-  elseif active.app == "terminal" then
+  if active.app == "terminal" then
     if char == 27 or code == 1 then
       closeWindow(active)
     elseif char == 13 or code == 28 then
@@ -460,12 +347,6 @@ local function runDesktop()
     end
 
     local now = computer.uptime()
-    if snake and not snake.paused and not snake.over and not snake.window.minimized
-      and now >= snake.nextMove then
-      moveSnake()
-      snake.nextMove = now + snake.interval
-      draw()
-    end
     if now >= nextRefresh then
       nextRefresh = now + 1
       draw()
