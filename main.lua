@@ -402,6 +402,35 @@ local function closeWindow(window)
   end
 end
 
+local function uninstallStoreApp(state, entry)
+  if not state.installed or not state.installed[entry.id] then
+    state.message = "Cette application n'est pas installée."
+    return
+  end
+
+  local path = APP_DIR .. "/" .. entry.id .. ".lua"
+  local commandOk, removed, removeError = pcall(shell.execute, 'rm "' .. path .. '"')
+  if not commandOk or not removed then
+    local reason = commandOk and removeError or removed
+    state.message = "Désinstallation impossible : " .. tostring(reason or "rm a échoué")
+    return
+  end
+
+  for index = #gui.windows, 1, -1 do
+    if gui.windows[index].app == entry.id then
+      closeWindow(gui.windows[index])
+    end
+  end
+  local apps, refreshError = refreshInstalledApps()
+  if not apps then
+    state.message = "Fichier supprimé, mais actualisation impossible : " .. tostring(refreshError)
+    return
+  end
+  state.installed = apps
+  state.errors = installedAppErrors
+  state.message = entry.name .. " désinstallée."
+end
+
 local function executeTerminal(state)
   local command = state.input:match("^%s*(.-)%s*$")
   state.input = ""
@@ -637,13 +666,26 @@ end
 local function handleAppTouch(window, x, y)
   local relativeX, relativeY = x - window.x, y - window.y
   if window.app == "store" then
-    local capacity = math.max(1, window.height - 8)
+    local capacity = math.max(1, window.height - 9)
     local visible = math.min(capacity, #(window.state.apps or {}))
+    local buttonWidth = math.floor((window.width - 5) / 2)
+    local rightButtonStart = 3 + buttonWidth
     if relativeY >= 3 and relativeY < 3 + visible then
       local first = math.max(1, math.min(window.state.selected, #window.state.apps) - capacity + 1)
       window.state.selected = first + relativeY - 3
+    elseif relativeY == window.height - 3 then
+      local entry = window.state.apps[window.state.selected]
+      if relativeX < rightButtonStart then
+        if entry and window.state.installed[entry.id] then
+          installStoreApp(window.state, entry)
+        else
+          window.state.message = "Installe d'abord cette application."
+        end
+      elseif entry then
+        uninstallStoreApp(window.state, entry)
+      end
     elseif relativeY == window.height - 2 then
-      if relativeX < math.max(20, math.floor(window.width / 2)) then
+      if relativeX < rightButtonStart then
         refreshStore(window.state)
       else
         local entry = window.state.apps[window.state.selected]
