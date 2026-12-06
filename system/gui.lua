@@ -8,15 +8,15 @@ GUI.__index = GUI
 GUI.name = "lniGUI"
 
 local colors = {
-  black = 0x050A14,
-  night = 0x071A35,
-  navy = 0x003B80,
-  blue = 0x007BFF,
-  cyan = 0x00D9FF,
-  white = 0xDCEBFF,
-  panel = 0x0B1424,
-  taskbar = 0x060D19,
-  border = 0x53677F
+  black = 0x10273C,
+  night = 0x8CCBFA,
+  navy = 0x07549A,
+  blue = 0x1675C5,
+  cyan = 0x9FE5FF,
+  white = 0xFFFFFF,
+  panel = 0x153B5A,
+  taskbar = 0x10273C,
+  border = 0xB9E4FF
 }
 
 function GUI.new()
@@ -34,8 +34,10 @@ end
 
 function GUI:refreshResolution()
   self.width, self.height = gpu.getResolution()
-  self.desktopBottom = self.height - 3
+  self.desktopBottom = math.max(1, self.height - 3)
   for _, window in ipairs(self.windows) do
+    window.width = math.min(window.width, self.width)
+    window.height = math.min(window.height, math.max(1, self.desktopBottom - 1))
     window.x = math.max(1, math.min(window.x, self.width - window.width + 1))
     window.y = math.max(2, math.min(window.y, self.desktopBottom - window.height + 1))
   end
@@ -71,126 +73,102 @@ end
 
 function GUI:createButton(x, y, width, label, selected)
   if width < 3 then return end
-  local background = selected and colors.navy or 0x101C2C
+  local background = selected and colors.navy or 0x204D70
   self:fill(x, y, width, 1, background)
   self:text(x + 1, y, label, colors.white, background, width - 2)
 end
 
-function GUI:createMenu(x, y, width, items)
-  local height = #items + 2
+function GUI:createMenu(x, y, width, height, appItems, powerItems)
   self:fill(x, y, width, height, colors.panel)
-  self:fill(x, y, 2, height, colors.night)
-  self:text(x + 3, y, "LNI  |  Demarrer", colors.cyan, colors.panel, width - 4)
-  for index, item in ipairs(items) do
-    self:text(x + 3, y + index, item.label, colors.white, colors.panel, width - 4)
+  local sidebarWidth = math.min(20, math.max(12, math.floor(width * 0.38)))
+  self:fill(x, y, sidebarWidth, height, colors.taskbar)
+  self:text(x + 2, y + 1, "LeNoobInconnu OS", colors.white, colors.taskbar, sidebarWidth - 3)
+  for index, item in ipairs(appItems) do
+    local row = y + 3 + index
+    if row < y + height - 4 then
+      self:text(x + 2, row, item.label, colors.white, colors.taskbar, sidebarWidth - 3)
+    end
+  end
+  self:fill(x + 1, y + height - 5, sidebarWidth - 2, 1, colors.border)
+  for index, item in ipairs(powerItems) do
+    local row = y + height - 4 + index
+    if row < y + height then
+      self:text(x + 2, row, item.label, colors.white, colors.taskbar, sidebarWidth - 3)
+    end
+  end
+
+  local panelX = x + sidebarWidth + 2
+  local tileWidth = math.min(13, math.max(7, math.floor((width - sidebarWidth - 5) / 2)))
+  self:text(panelX, y + 1, "Bienvenue !", colors.cyan, colors.panel, width - sidebarWidth - 3)
+  for index, item in ipairs(appItems) do
+    local column = (index - 1) % 2
+    local row = math.floor((index - 1) / 2)
+    local tileX = panelX + column * (tileWidth + 1)
+    local tileY = y + 3 + row * 5
+    if tileY + 3 < y + height then
+      self:fill(tileX, tileY, tileWidth, 4, colors.navy)
+      local iconX = tileX + math.max(1, math.floor((tileWidth - unicode.len(item.symbol)) / 2))
+      self:text(iconX, tileY, item.symbol, colors.cyan, colors.navy, tileWidth - 2)
+      self:text(tileX + 1, tileY + 2, item.shortLabel, colors.white, colors.navy, tileWidth - 2)
+    end
   end
 end
 
 local function desktopIcons()
   return {
-    {id = "system", label = "Poste de travail", symbol = "PC", foreground = colors.cyan},
-    {id = "folders", label = "Dossiers", symbol = "DIR", foreground = 0xFFD34E},
-    {id = "settings", label = "Paramètres", symbol = "CFG", foreground = 0xBEC8D6},
-    {id = "terminal", label = "Terminal", symbol = ">_", foreground = 0x6CE7A2},
-    {id = "minecraft", label = "Minecraft", symbol = "MC", foreground = 0x79D35B}
+    {id = "system", label = "Poste de travail", shortLabel = "PC", symbol = "PC", foreground = colors.cyan},
+    {id = "folders", label = "Dossiers", shortLabel = "Fichiers", symbol = "DIR", foreground = 0xFFD34E},
+    {id = "terminal", label = "Terminal", shortLabel = "Terminal", symbol = ">_", foreground = 0x6CE7A2},
+    {id = "settings", label = "Paramètres", shortLabel = "Réglages", symbol = "CFG", foreground = colors.white}
   }
 end
 
 function GUI:iconAt(x, y)
   local icons = desktopIcons()
   for index, icon in ipairs(icons) do
-    local iconY = 3 + (index - 1) * 4
-    if x >= 1 and x <= 18 and y >= iconY and y <= iconY + 2 then
+    local column = (index - 1) % 2
+    local row = math.floor((index - 1) / 2)
+    local iconX, iconY = 3 + column * 19, 4 + row * 7
+    if x >= iconX and x < iconX + 18 and y >= iconY and y < iconY + 5 then
       return icon.id
     end
   end
 end
 
 function GUI:drawWallpaper()
-  self:fill(1, 1, self.width, self.height, colors.black)
-  self:fill(1, 1, self.width, math.max(1, math.floor(self.height * 0.3)), colors.night)
-
-  local usableHeight = math.max(1, self.desktopBottom - 1)
-  for row = 1, usableHeight do
-    local y = row + 1
-    local offset = math.floor(row * 0.8)
-    local start = math.max(20, math.min(self.width - 1, 18 + offset))
-    local length = math.max(0, math.min(math.floor(self.width * 0.26), self.width - start))
-    if length > 0 then
-      self:fill(start, y, length, 1, row % 3 == 0 and colors.navy or colors.night)
-    end
-    local secondStart = math.max(1, self.width - 19 - offset)
-    local secondLength = math.max(0, math.min(12, self.width - secondStart + 1))
-    if secondLength > 0 and row % 2 == 0 then
-      self:fill(secondStart, y, secondLength, 1, 0x0A2444)
-    end
-  end
-
-  local circuitY1 = math.max(2, math.floor(self.height * 0.27))
-  local circuitY2 = math.max(circuitY1 + 2, math.floor(self.height * 0.72))
-  self:text(20, circuitY1, "+----+--------+----+-----+", 0x07549C)
-  self:text(math.max(20, self.width - 28), circuitY1 + 1, "----+--------+---+", 0x07549C)
-  self:text(20, circuitY2, "+----+------+--------+---+", 0x06477F)
-  self:text(math.max(20, self.width - 28), circuitY2 + 1, "---+------+--------+---+", 0x06477F)
-  self:text(27, circuitY1 - 1, "|", 0x0071CC)
-  self:text(39, circuitY1 - 1, "|", 0x0071CC)
-  self:text(31, circuitY2 + 2, "|", 0x0071CC)
-  self:text(47, circuitY2 + 2, "|", 0x0071CC)
-end
-
-function GUI:drawLogo()
-  if self.width < 42 or self.height < 17 then return end
-  local centerX = math.floor(self.width / 2)
-  local centerY = math.floor((self.desktopBottom + 2) / 2)
-  local chipX, chipY = centerX - 5, centerY - 3
-
-  self:text(chipX - 3, chipY + 1, "====", 0x0064B5)
-  self:text(chipX - 3, chipY + 3, "====", 0x0064B5)
-  self:text(chipX + 11, chipY + 1, "====", 0x0064B5)
-  self:text(chipX + 11, chipY + 3, "====", 0x0064B5)
-  self:fill(chipX, chipY, 11, 6, colors.blue)
-  self:fill(chipX + 1, chipY + 1, 9, 4, colors.night)
-  self:text(chipX + 3, chipY + 2, "LNI", colors.cyan, colors.night, 5)
-  self:text(chipX - 1, chipY - 1, "+ + + + +", 0x1486D8)
-  self:text(chipX - 1, chipY + 6, "+ + + + +", 0x1486D8)
-
-  local title = "LeNoobInconnu OS"
-  local titleX = math.max(1, math.floor((self.width - unicode.len(title)) / 2) + 1)
-  self:text(titleX, centerY + 4, title, colors.white, nil, unicode.len(title))
-  local underlineWidth = math.min(23, self.width - 2)
-  self:fill(math.floor((self.width - underlineWidth) / 2) + 1, centerY + 6,
-    underlineWidth, 1, colors.blue)
+  self:fill(1, 1, self.width, self.height, colors.night)
 end
 
 function GUI:drawIcons()
   for index, icon in ipairs(desktopIcons()) do
-    local y = 3 + (index - 1) * 4
+    local column = (index - 1) % 2
+    local row = math.floor((index - 1) / 2)
+    local x, y = 3 + column * 19, 4 + row * 7
     if self.selectedIcon == icon.id then
-      self:fill(1, y - 1, 19, 4, 0x10284A)
+      self:fill(x - 1, y - 1, 19, 6, 0x70B9EA)
     end
-    self:fill(3, y, 9, 2, colors.panel)
-    self:fill(4, y, 7, 1, 0x102B4C)
-    self:text(5, y, icon.symbol, icon.foreground, 0x102B4C, 6)
-    self:text(2, y + 2, icon.label, colors.white, nil, 17)
+    self:fill(x, y, 17, 4, 0x4A9BDD)
+    self:fill(x + 1, y, 15, 2, 0x1768A9)
+    local symbolX = x + math.max(1, math.floor((17 - unicode.len(icon.symbol)) / 2))
+    self:text(symbolX, y, icon.symbol, icon.foreground, 0x1768A9, 15)
+    local labelX = x + math.max(0, math.floor((17 - unicode.len(icon.label)) / 2))
+    self:text(labelX, y + 4, icon.label, colors.black, nil, 17)
   end
 end
 
-function GUI:drawClock()
-  local width = math.min(19, self.width - 2)
-  local x = self.width - width - 1
-  self:fill(x, 2, width, 4, colors.panel)
-  self:text(x, 2, "+" .. string.rep("-", width - 2) .. "+", colors.border, colors.panel, width)
-  self:text(x + 1, 3, os.date("%H:%M"), colors.cyan, colors.panel, width - 2)
-  self:text(x + 1, 4, os.date("%d/%m/%Y"), colors.white, colors.panel, width - 2)
-  self:text(x, 5, "+" .. string.rep("-", width - 2) .. "+", colors.border, colors.panel, width)
+function GUI:drawTitle()
+  local title = "LeNoobInconnu OS"
+  local width = unicode.len(title) + 4
+  local x = math.max(1, self.width - width)
+  self:fill(x, 2, width, 3, colors.navy)
+  self:text(x + 2, 3, title, colors.white, colors.navy, width - 4)
 end
 
 function GUI:drawDesktop(config)
   self:refreshResolution()
   self:drawWallpaper()
   self:drawIcons()
-  self:drawLogo()
-  self:drawClock()
+  self:drawTitle()
 end
 
 function GUI:createDesktop(config)
@@ -198,9 +176,9 @@ function GUI:createDesktop(config)
 end
 
 function GUI:openWindow(app, title, state)
-  local width = math.min(54, self.width - 4)
-  local height = math.min(15, self.desktopBottom - 3)
-  local taskbarLabels = {system = "PC", folders = "DIR", settings = "CFG", terminal = "TERM", minecraft = "MC"}
+  local width = math.max(1, math.min(54, self.width - 2))
+  local height = math.max(1, math.min(15, self.desktopBottom - 1))
+  local taskbarLabels = {system = "PC", folders = "DIR", settings = "CFG", terminal = "TERM"}
   local window = {
     app = app,
     title = title,
@@ -210,25 +188,6 @@ function GUI:openWindow(app, title, state)
     y = math.max(2, math.floor((self.desktopBottom - height) / 2)),
     width = width,
     height = height,
-    minimized = false
-  }
-  table.insert(self.windows, window)
-  return window
-end
-
-function GUI:openSnake()
-  local width = math.min(74, self.width - 4)
-  local height = math.min(23, self.desktopBottom - 2)
-  local window = {
-    app = "snake",
-    title = "Snake",
-    taskbarLabel = "S",
-    x = math.max(1, math.floor((self.width - width) / 2) + 1),
-    y = math.max(2, math.floor((self.desktopBottom - height) / 2)),
-    width = width,
-    height = height,
-    cols = width - 4,
-    rows = height - 7,
     minimized = false
   }
   table.insert(self.windows, window)
@@ -263,11 +222,8 @@ function GUI:drawAppWindow(window, config)
     if state.message then self:text(x + 2, y + height - 2, state.message, colors.white, nil, width - 4) end
   elseif window.app == "settings" then
     self:text(x + 2, y + 2, "Paramètres de l'interface", colors.cyan)
-    self:text(x + 2, y + 4, "Couleur du fond : bleu nuit / cyan", colors.white)
-    self:text(x + 2, y + 6, "Volume de l'interface : " .. tostring(config.volume or 70) .. "%", colors.white)
-    self:text(x + 2, y + 8, "Cliquez sur [-] ou [+] pour modifier le volume.", colors.white)
-    self:createButton(x + 2, y + 10, 7, "[-]", false)
-    self:createButton(x + 11, y + 10, 7, "[+]", false)
+    self:text(x + 2, y + 4, "Fond : bleu clair uni", colors.white)
+    self:text(x + 2, y + 6, "Les fenêtres peuvent être déplacées", colors.white)
     if state.message then self:text(x + 2, y + height - 2, state.message, colors.cyan) end
   elseif window.app == "terminal" then
     self:text(x + 2, y + 2, "Terminal LNI - commandes : help, ls, pwd, date, clear", colors.cyan, nil, width - 4)
@@ -277,86 +233,45 @@ function GUI:drawAppWindow(window, config)
       self:text(x + 2, y + 3 + index - first, state.lines[index], colors.white, nil, width - 4)
     end
     self:text(x + 2, y + height - 2, "> " .. state.input .. "_", colors.cyan, nil, width - 4)
-  elseif window.app == "minecraft" then
-    self:text(x + 2, y + 2, "Minecraft / OpenComputers", colors.cyan)
-    self:text(x + 2, y + 4, "Ce bureau fonctionne dans le monde Minecraft.", colors.white)
-    self:text(x + 2, y + 6, "Composant modem : " .. (component.isAvailable("modem") and "present" or "absent"), colors.white)
-    self:text(x + 2, y + 7, "Composant GPU : present", colors.white)
-    self:text(x + 2, y + 8, "Espace libre : " .. math.floor(computer.freeMemory() / 1024) .. " Ko", colors.white)
-  end
-end
-
-function GUI:drawSnakeWindow(game)
-  local window = game.window
-  if window.minimized then return end
-  local x, y, width, height = window.x, window.y, window.width, window.height
-  self:fill(x + 1, y + 1, width, height, colors.black)
-  self:fill(x, y, width, height, 0x0B1424)
-  self:fill(x, y, width, 1, colors.navy)
-  self:text(x + 1, y, "Snake - LeNoobInconnu OS", colors.white, colors.navy, width - 12)
-  self:text(x + width - 8, y, "[_]", colors.white, colors.navy, 3)
-  self:text(x + width - 4, y, "[X]", colors.white, 0x982D42, 3)
-  self:text(x + 2, y + 2, "Score : " .. game.score, colors.white)
-  self:text(x + 18, y + 2, "Record : " .. game.highScore, colors.cyan)
-
-  local boardX, boardY = x + 2, y + 4
-  self:fill(boardX, boardY, window.cols, window.rows, colors.night)
-  for index, segment in ipairs(game.snake) do
-    self:text(boardX + segment.x - 1, boardY + segment.y - 1, index == 1 and "@" or "o",
-      index == 1 and colors.cyan or 0x6CE7A2, colors.night)
-  end
-  if game.food then
-    self:text(boardX + game.food.x - 1, boardY + game.food.y - 1, "*", 0xFFD34E, colors.night)
-  end
-  self:text(x + 2, y + height - 2, "<  v  ^  >   Espace: pause   R: rejouer   Esc: fermer",
-    colors.white, nil, width - 4)
-  if game.over or game.paused then
-    local message = game.over and (game.won and "GAGNE !  R: rejouer" or "PERDU !  R: rejouer") or "PAUSE"
-    local popupWidth = unicode.len(message) + 2
-    local popupX = boardX + math.floor((window.cols - popupWidth) / 2)
-    local popupY = boardY + math.floor(window.rows / 2)
-    self:fill(popupX, popupY - 1, popupWidth, 3, colors.panel)
-    self:text(popupX + 1, popupY, message, colors.white, colors.panel, popupWidth - 2)
   end
 end
 
 function GUI:drawTaskbar(config)
   local y = self.height - 2
-  self:fill(1, y, self.width, 3, colors.taskbar)
+  self:fill(1, y, self.width, self.height - y + 1, colors.taskbar)
   self:fill(1, y, self.width, 1, colors.border)
-  self:text(2, y + 1, "[LNI]", colors.cyan, colors.taskbar, 7)
-  self:createButton(10, y + 1, 8, "Snake", false)
+  self:createButton(2, y + 1, 11, "Démarrer", self.menu ~= nil)
 
-  local nextX = 20
-  local rightLimit = math.max(nextX, self.width - 17)
+  local nextX = 14
+  local rightLimit = math.max(nextX, self.width - 14)
   for _, window in ipairs(self.windows) do
     local label = "[" .. window.taskbarLabel .. "]"
     local labelWidth = unicode.len(label)
-    if nextX + labelWidth < rightLimit then
+    if nextX + labelWidth + 2 < rightLimit then
       self:createButton(nextX, y + 1, labelWidth + 2, label, not window.minimized)
     end
     nextX = nextX + labelWidth + 3
   end
 
-  self:text(self.width - 15, y + 1, component.isAvailable("modem") and "WIFI" or "WIFI-", colors.cyan,
+  self:text(self.width - 20, y + 1, component.isAvailable("modem") and "WIFI" or "WIFI-", colors.cyan,
     colors.taskbar, 6)
-  self:text(self.width - 7, y + 1, "VOL", colors.white, colors.taskbar, 4)
-  self:text(self.width - 5, y + 2, tostring(config.volume or 70) .. "%", colors.white, colors.taskbar, 5)
+  self:text(self.width - 12, y + 1, os.date("%H:%M"), colors.white, colors.taskbar, 8)
+  self:text(self.width - 12, y + 2, os.date("%d/%m/%Y"), colors.white, colors.taskbar, 12)
 end
 
 function GUI:draw(config, game)
   self:drawDesktop(config)
   for _, window in ipairs(self.windows) do
-    if window.app == "snake" and game and game.window == window then
-      self:drawSnakeWindow(game)
-    else
-      self:drawAppWindow(window, config)
-    end
+    self:drawAppWindow(window, config)
   end
   self:drawTaskbar(config)
   if self.menu then
-    local menuHeight = #self.menu.items + 2
-    self:createMenu(1, math.max(1, self.height - 3 - menuHeight), 27, self.menu.items)
+    local menuWidth = math.min(54, self.width)
+    local menuHeight = math.min(18, math.max(1, self.height - 4))
+    local menuY = math.max(1, self.height - 3 - menuHeight)
+    self.menu.x, self.menu.y = 1, menuY
+    self.menu.width, self.menu.height = menuWidth, menuHeight
+    self:createMenu(1, menuY, menuWidth, menuHeight, self.menu.appItems, self.menu.powerItems)
   end
 end
 
