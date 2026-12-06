@@ -3,32 +3,34 @@ local Editor = {
   name = "Éditeur",
   shortName = "Éditeur",
   symbol = "DOC",
-  version = "1.0",
-  description = "Traitement de texte simple pour écrire et sauvegarder des documents."
+  version = "1.1",
+  description = "Traitement de texte avec navigateur de fichiers pour ouvrir et sauvegarder des documents."
 }
 
 local filesystem = require("filesystem")
 local unicode = require("unicode")
-local keyboard = require("keyboard")
 
-local DOC_DIR = "/home/LeNoobInconnu/Documents"
-local CMD_FILES = 0x9FE5FF
-local CMD_SAVE = 0x9FE5FF
-local CMD_STATUS = 0xFFFFFF
+local START_DIR = "/home/LeNoobInconnu"
+local COLOR_BG = 0x10273C
+local COLOR_TOOLBAR = 0x153B5A
+local COLOR_ACCENT = 0x9FE5FF
+local COLOR_TEXT = 0xFFFFFF
+local COLOR_SELECTED = 0x9FE5FF
 
-local function ensureDocDir()
-  if not filesystem.exists(DOC_DIR) then
-    local parent = DOC_DIR:match("^(.*)/[^/]+$")
-    if parent and not filesystem.exists(parent) then
-      filesystem.makeDirectory(parent)
-    end
-    filesystem.makeDirectory(DOC_DIR)
-  end
+local function parentPath(path)
+  local parent = path:match("^(.*)/[^/]+$")
+  if not parent or parent == "" then return "/" end
+  return parent
+end
+
+local function joinPath(base, name)
+  if base == "/" then return "/" .. name end
+  return base .. "/" .. name
 end
 
 local function readFile(path)
   if not path or not filesystem.exists(path) or filesystem.isDirectory(path) then
-    return nil
+    return nil, "Fichier introuvable."
   end
   local file, err = io.open(path, "r")
   if not file then return nil, err end
@@ -38,7 +40,10 @@ local function readFile(path)
 end
 
 local function writeFile(path, text)
-  ensureDocDir()
+  local parent = parentPath(path)
+  if not filesystem.exists(parent) then
+    return nil, "Dossier parent inexistant : " .. parent
+  end
   local file, err = io.open(path, "w")
   if not file then return nil, err end
   local ok, writeErr = file:write(text)
@@ -47,36 +52,29 @@ local function writeFile(path, text)
   return true
 end
 
-local function listDocuments()
-  ensureDocDir()
-  local docs = {}
-  local iterator = filesystem.list(DOC_DIR)
-  if not iterator then return docs end
+-- Liste le contenu d'un dossier (dossiers + fichiers .txt)
+local function listDirectory(path)
+  local entries = {}
+  local iterator, listError = filesystem.list(path)
+  if not iterator then return entries, tostring(listError or "Lecture impossible.") end
   for entry in iterator do
     local name = entry:gsub("/$", "")
-    if name:match("%.txt$") then
-      docs[#docs + 1] = name
+    local full = joinPath(path, name)
+    local isDir = filesystem.isDirectory(full)
+    if isDir then
+      entries[#entries + 1] = {name = name, path = full, directory = true}
+    elseif name:match("%.txt$") then
+      entries[#entries + 1] = {name = name, path = full, directory = false}
     end
   end
-  table.sort(docs, function(a, b) return a:lower() < b:lower() end)
-  return docs
+  table.sort(entries, function(a, b)
+    if a.directory ~= b.directory then return a.directory end
+    return a.name:lower() < b.name:lower()
+  end)
+  return entries
 end
 
-function Editor.createState()
-  ensureDocDir()
-  return {
-    text = "",
-    cursor = 1,
-    filename = nil,
-    message = "Nouveau document. Ctrl+S pour enregistrer.",
-    documents = listDocuments(),
-    mode = "edit", -- "edit" | "open" | "save"
-    selectedDoc = 1,
-    newFilename = ""
-  }
-end
-
--- Découpe le texte en lignes pour l'affichage
+-- Découpe le texte en lignes
 local function textLines(text)
   local lines = {}
   local current = ""
@@ -95,8 +93,7 @@ end
 
 local function cursorLineColumn(state)
   local before = state.text:sub(1, state.cursor - 1)
-  local line = 1
-  local col = 1
+  local line, col = 1, 1
   for i = 1, #before do
     if before:sub(i, i) == "\n" then
       line = line + 1
@@ -113,28 +110,55 @@ local function insertText(state, str)
   local after = state.text:sub(state.cursor)
   state.text = before .. str .. after
   state.cursor = state.cursor + #str
+  state.dirty = true
   state.message = "Modifié"
 end
 
 local function backspace(state)
   if state.cursor <= 1 then return end
-  local before = state.text:sub(1, state.cursor - 2)
-  local after = state.text:sub(state.cursor)
-  state.text = before .. after
+  state.text = state.text:sub(1, state.cursor - 2) .. state.text:sub(state.cursor)
   state.cursor = state.cursor - 1
+  state.dirty = true
   state.message = "Modifié"
 end
 
 local function deleteAtCursor(state)
   if state.cursor > #state.text then return end
-  local before = state.text:sub(1, state.cursor - 1)
-  local after = state.text:sub(state.cursor + 1)
-  state.text = before .. after
+  state.text = state.text:sub(1, state.cursor - 1) .. state.text:sub(state.cursor + 1)
+  state.dirty = true
   state.message = "Modifié"
 end
 
 local function moveCursor(state, delta)
   state.cursor = math.max(1, math.min(#state.text + 1, state.cursor + delta))
+end
+
+local function moveCursorVertical(state, direction)
+  local line, col = cursorLineColumn(state)
+  local lines = textLines(state.text)
+  local targetLine = math.max(1, math.min(#lines, line + direction))
+  local target = 1
+  for i = 1, targetLine - 1 do target = target + #lines[i] + 1 end
+  target = target + math.min(col - 1, #lines[targetLine])
+  state.cursor = math.max(1, math.min(#state.text + 1, target))
+end
+
+local function openBrowser(state, startPath)
+  state.browser = {
+    path = startPath or state.lastDir or START_DIR,
+    entries = {},
+    selected = 1,
+    message = nil
+  }
+  local function refresh()
+    local entries, err = listDirectory(state.browser.path)
+    state.browser.entries = entries
+    state.browser.message = err
+    state.browser.selected = math.max(1, math.min(state.browser.selected, #entries))
+  end
+  state.browser.refresh = refresh
+  refresh()
+  state.mode = "open"
 end
 
 local function saveDocument(state, filename)
@@ -143,152 +167,169 @@ local function saveDocument(state, filename)
     return
   end
   if not filename:match("%.txt$") then filename = filename .. ".txt" end
-  local path = DOC_DIR .. "/" .. filename
+  local dir = state.saveDir or START_DIR
+  local path = joinPath(dir, filename)
   local ok, err = writeFile(path, state.text)
   if ok then
     state.filename = path
-    state.message = "Enregistré : " .. filename
-    state.documents = listDocuments()
+    state.lastDir = dir
+    state.dirty = false
+    state.message = "Enregistré : " .. path
   else
     state.message = "Erreur : " .. tostring(err)
   end
 end
 
-local function openDocument(state, filename)
-  local path = DOC_DIR .. "/" .. filename
+local function openDocument(state, path)
   local text, err = readFile(path)
   if text then
     state.text = text
     state.cursor = #text + 1
     state.filename = path
-    state.message = "Ouvert : " .. filename
+    state.lastDir = parentPath(path)
+    state.dirty = false
+    state.message = "Ouvert : " .. path
     state.mode = "edit"
   else
     state.message = "Erreur : " .. tostring(err)
   end
 end
 
+-- ===== Rendu =====
+
 local function drawToolbar(gui, x, y, width, state)
-  gui:fill(x, y, width, 1, 0x10273C)
-  gui:text(x + 1, y, "[Fichiers]", CMD_FILES, 0x10273C, 10)
-  gui:text(x + 12, y, "[Enregistrer]", CMD_SAVE, 0x10273C, 14)
+  gui:fill(x, y, width, 1, COLOR_TOOLBAR)
+  gui:text(x + 1, y, "[Fichiers]", COLOR_ACCENT, COLOR_TOOLBAR, 11)
+  gui:text(x + 13, y, "[Enregistrer]", COLOR_ACCENT, COLOR_TOOLBAR, 14)
   local name = state.filename and state.filename:match("([^/]+)$") or "(sans titre)"
-  if #state.text > 0 and state.message == "Modifié" then name = name .. "*" end
-  gui:text(x + 28, y, name, 0xFFFFFF, 0x10273C, width - 30)
+  if state.dirty then name = name .. " *" end
+  gui:text(x + 29, y, name, COLOR_TEXT, COLOR_TOOLBAR, width - 30)
 end
 
 local function drawEditor(gui, x, y, width, height, state)
   local lines = textLines(state.text)
   local line, col = cursorLineColumn(state)
-  local maxLines = height - 2
+  local maxLines = height - 1
   local firstLine = math.max(1, line - maxLines + 1)
   if #lines <= maxLines then firstLine = 1 end
 
   for i = firstLine, math.min(#lines, firstLine + maxLines - 1) do
-    local screenY = y + 1 + (i - firstLine)
-    local text = lines[i] or ""
-    gui:text(x + 1, screenY, text, 0xFFFFFF, 0x10273C, width - 2)
+    gui:text(x, y + (i - firstLine), lines[i] or "", COLOR_TEXT, COLOR_BG, width)
   end
 
-  -- Curseur
-  local cursorScreenY = y + 1 + (line - firstLine)
-  if cursorScreenY >= y + 1 and cursorScreenY <= y + maxLines then
-    local cursorScreenX = x + 1 + (col - 1)
-    gui:fill(cursorScreenX, cursorScreenY, 1, 1, 0xFFFFFF)
-    local char = lines[line] and lines[line]:sub(col, col) or ""
-    if char ~= "" then
-      gui:text(cursorScreenX, cursorScreenY, char, 0x10273C, 0xFFFFFF, 1)
+  local cursorY = y + (line - firstLine)
+  if cursorY >= y and cursorY < y + maxLines then
+    local cursorX = x + (col - 1)
+    gui:fill(cursorX, cursorY, 1, 1, COLOR_TEXT)
+    local ch = lines[line] and lines[line]:sub(col, col) or ""
+    if ch ~= "" then
+      gui:text(cursorX, cursorY, ch, COLOR_BG, COLOR_TEXT, 1)
     end
   end
 end
 
-local function drawFileList(gui, x, y, width, height, state)
-  gui:fill(x, y, width, height, 0x10273C)
-  gui:text(x + 1, y, "Documents (" .. #state.documents .. ")", CMD_FILES, 0x10273C, width - 2)
-  local maxItems = height - 3
-  local first = math.max(1, math.min(state.selectedDoc, #state.documents) - maxItems + 1)
-  for i = first, math.min(#state.documents, first + maxItems - 1) do
-    local doc = state.documents[i]
-    local marker = state.selectedDoc == i and "> " or "  "
-    gui:text(x + 1, y + 1 + i - first, marker .. doc,
-      state.selectedDoc == i and CMD_FILES or 0xFFFFFF, 0x10273C, width - 2)
+local function drawBrowser(gui, x, y, width, height, state)
+  local b = state.browser
+  gui:fill(x, y, width, height, COLOR_BG)
+
+  -- Chemin courant
+  local path = b.path
+  if unicode.len(path) > width - 2 then
+    path = "..." .. unicode.sub(path, unicode.len(path) - width + 5)
   end
-  gui:text(x + 1, y + height - 1, "[Nouveau] [Annuler]", 0x9FE5FF, 0x10273C, width - 2)
+  gui:text(x, y, "[..] " .. path, COLOR_ACCENT, COLOR_BG, width)
+
+  -- Liste des entrées
+  local maxItems = height - 3
+  local first = math.max(1, math.min(b.selected, #b.entries) - maxItems + 1)
+  for i = first, math.min(#b.entries, first + maxItems - 1) do
+    local entry = b.entries[i]
+    local marker = (b.selected == i) and "> " or "  "
+    local prefix = entry.directory and "[D] " or "[F] "
+    local label = marker .. prefix .. entry.name
+    gui:text(x, y + 1 + i - first, label,
+      b.selected == i and COLOR_SELECTED or COLOR_TEXT, COLOR_BG, width)
+  end
+  if #b.entries == 0 then
+    gui:text(x, y + 1, "(dossier vide)", COLOR_TEXT, COLOR_BG, width)
+  end
+
+  -- Message d'erreur
+  if b.message then
+    gui:text(x, y + height - 2, b.message, COLOR_ACCENT, COLOR_BG, width)
+  end
+
+  -- Pied de page
+  gui:text(x, y + height - 1,
+    "[Ouvrir] [Annuler]   Entrée=ouvrir  Échap=annuler", COLOR_ACCENT, COLOR_BG, width)
 end
 
 local function drawSavePrompt(gui, x, y, width, height, state)
-  gui:fill(x, y, width, height, 0x10273C)
-  gui:text(x + 1, y, "Enregistrer sous :", CMD_FILES, 0x10273C, width - 2)
-  gui:text(x + 1, y + 2, state.newFilename .. "_", 0xFFFFFF, 0x10273C, width - 2)
-  gui:text(x + 1, y + height - 1, "Entrée : valider | Échap : annuler", 0x9FE5FF, 0x10273C, width - 2)
+  gui:fill(x, y, width, height, COLOR_BG)
+  gui:text(x, y, "Enregistrer dans : " .. (state.saveDir or START_DIR), COLOR_ACCENT, COLOR_BG, width)
+  gui:text(x, y + 2, "Nom : " .. state.newFilename .. "_", COLOR_TEXT, COLOR_BG, width)
+  gui:text(x, y + height - 1, "Entrée : valider | Échap : annuler", COLOR_ACCENT, COLOR_BG, width)
 end
 
 function Editor.draw(gui, window, state)
   local x, y, width, height = window.x, window.y, window.width, window.height
-  gui:fill(x + 1, y + 2, width - 2, height - 3, 0x10273C)
-
+  gui:fill(x + 1, y + 2, width - 2, height - 3, COLOR_BG)
   drawToolbar(gui, x + 1, y + 2, width - 2, state)
 
   if state.mode == "open" then
-    drawFileList(gui, x + 1, y + 3, width - 2, height - 4, state)
+    drawBrowser(gui, x + 1, y + 3, width - 2, height - 4, state)
   elseif state.mode == "save" then
     drawSavePrompt(gui, x + 1, y + 3, width - 2, height - 4, state)
   else
     drawEditor(gui, x + 1, y + 3, width - 2, height - 5, state)
-    gui:text(x + 1, y + height - 2, state.message or "", 0x9FE5FF, 0x10273C, width - 2)
+    gui:text(x + 1, y + height - 2, state.message or "", COLOR_ACCENT, COLOR_BG, width - 2)
   end
 end
 
+-- ===== Clavier =====
+
 local function handleEditorKey(state, char, code)
-  if code == 1 then -- Échap : quitter le mode édition
-    state.mode = "edit"
-    return
-  elseif code == 28 then -- Entrée
-    insertText(state, "\n")
-  elseif code == 14 then -- Backspace
-    backspace(state)
-  elseif code == 211 then -- Delete
-    deleteAtCursor(state)
-  elseif code == 203 then -- Flèche gauche
-    moveCursor(state, -1)
-  elseif code == 205 then -- Flèche droite
-    moveCursor(state, 1)
-  elseif code == 200 then -- Flèche haut
-    local before = state.text:sub(1, state.cursor - 1)
-    local lineStart = before:match("()\n[^\n]*$") or 0
-    if lineStart > 0 then
-      state.cursor = lineStart
-    end
-  elseif code == 208 then -- Flèche bas
-    local after = state.text:sub(state.cursor)
-    local nl = after:find("\n", 1, true)
-    if nl then state.cursor = state.cursor + nl end
+  if code == 28 then insertText(state, "\n")
+  elseif code == 14 then backspace(state)
+  elseif code == 211 then deleteAtCursor(state)
+  elseif code == 203 then moveCursor(state, -1)
+  elseif code == 205 then moveCursor(state, 1)
+  elseif code == 200 then moveCursorVertical(state, -1)
+  elseif code == 208 then moveCursorVertical(state, 1)
   elseif char == 19 then -- Ctrl+S
     state.mode = "save"
-    state.newFilename = state.filename and state.filename:match("([^/]+)$"):gsub("%.txt$", "") or ""
+    state.saveDir = state.filename and parentPath(state.filename) or state.lastDir or START_DIR
+    state.newFilename = state.filename and state.filename:match("([^/]+)$"):gsub("%.txt$", "") or "document"
   elseif char and char >= 32 and char <= 126 then
     insertText(state, string.char(char))
   end
 end
 
-local function handleOpenKey(state, char, code)
-  if code == 1 or code == 28 and state.selectedDoc == 0 then
+local function handleBrowserKey(state, char, code)
+  local b = state.browser
+  if code == 1 then
     state.mode = "edit"
   elseif code == 28 then
-    if state.selectedDoc == 0 then
-      state.mode = "edit"
-      state.text = ""
-      state.cursor = 1
-      state.filename = nil
-      state.message = "Nouveau document."
-    else
-      local doc = state.documents[state.selectedDoc]
-      if doc then openDocument(state, doc) end
+    local entry = b.entries[b.selected]
+    if entry then
+      if entry.directory then
+        b.path = entry.path
+        b.selected = 1
+        b.refresh()
+      else
+        openDocument(state, entry.path)
+      end
     end
   elseif code == 200 then
-    state.selectedDoc = math.max(1, state.selectedDoc - 1)
+    b.selected = math.max(1, b.selected - 1)
   elseif code == 208 then
-    state.selectedDoc = math.min(math.max(1, #state.documents), state.selectedDoc + 1)
+    b.selected = math.min(math.max(1, #b.entries), b.selected + 1)
+  elseif code == 14 then -- Backspace : dossier parent
+    if b.path ~= "/" then
+      b.path = parentPath(b.path)
+      b.selected = 1
+      b.refresh()
+    end
   end
 end
 
@@ -308,7 +349,7 @@ end
 function Editor.onKey(window, char, code)
   local state = window.state
   if state.mode == "open" then
-    handleOpenKey(state, char, code)
+    handleBrowserKey(state, char, code)
   elseif state.mode == "save" then
     handleSaveKey(state, char, code)
   else
@@ -316,51 +357,64 @@ function Editor.onKey(window, char, code)
   end
 end
 
+-- ===== Souris =====
+
 function Editor.onTouch(window, x, y)
   local state = window.state
-  local width = window.width
 
-  -- Barre d'outils (y relatif = 2)
+  -- Barre d'outils (y = 2 dans la fenêtre)
   if y == 2 then
-    if x >= 1 and x <= 10 then
-      state.documents = listDocuments()
-      state.selectedDoc = 1
-      state.mode = "open"
-    elseif x >= 12 and x <= 25 then
+    if x >= 1 and x <= 11 then
+      openBrowser(state, state.filename and parentPath(state.filename) or state.lastDir)
+    elseif x >= 13 and x <= 26 then
       state.mode = "save"
-      state.newFilename = state.filename and state.filename:match("([^/]+)$"):gsub("%.txt$", "") or ""
+      state.saveDir = state.filename and parentPath(state.filename) or state.lastDir or START_DIR
+      state.newFilename = state.filename and state.filename:match("([^/]+)$"):gsub("%.txt$", "") or "document"
     end
     return
   end
 
   if state.mode == "open" then
-    local maxItems = window.height - 6
-    local first = math.max(1, math.min(state.selectedDoc, #state.documents) - maxItems + 1)
-    local index = first + (y - 4)
-    if index >= 1 and index <= #state.documents and y >= 3 then
-      state.selectedDoc = index
-    elseif y == window.height - 2 then
-      if x <= 10 then
-        state.mode = "edit"
-        state.text = ""
-        state.cursor = 1
-        state.filename = nil
-        state.message = "Nouveau document."
-      else
+    local b = state.browser
+    local maxItems = window.height - 7
+    local first = math.max(1, math.min(b.selected, #b.entries) - maxItems + 1)
+    local clicked = first + (y - 4)
+    if y >= 4 and clicked >= 1 and clicked <= #b.entries then
+      b.selected = clicked
+      return
+    end
+    -- Pied de page : boutons
+    if y == window.height - 2 then
+      local entry = b.entries[b.selected]
+      if x <= 9 and entry then
+        if entry.directory then
+          b.path = entry.path
+          b.selected = 1
+          b.refresh()
+        else
+          openDocument(state, entry.path)
+        end
+      elseif x > 9 then
         state.mode = "edit"
       end
+    end
+    -- Clic sur le chemin = dossier parent
+    if y == 3 and b.path ~= "/" then
+      b.path = parentPath(b.path)
+      b.selected = 1
+      b.refresh()
     end
   elseif state.mode == "save" then
     if y == window.height - 2 then
       state.mode = "edit"
     end
   else
-    -- Clic dans la zone de texte : déplacer le curseur
-    if y >= 3 and y <= window.height - 3 then
+    if y >= 3 and y <= window.height - 4 then
       local lines = textLines(state.text)
-      local line, col = cursorLineColumn(state)
+      local line, _ = cursorLineColumn(state)
       local maxLines = window.height - 5
       local firstLine = math.max(1, line - maxLines + 1)
+      if #lines <= maxLines then firstLine = 1 end
       local clickLine = firstLine + (y - 3)
       if clickLine >= 1 and clickLine <= #lines then
         local target = 1
@@ -370,6 +424,23 @@ function Editor.onTouch(window, x, y)
       end
     end
   end
+end
+
+-- ===== État initial =====
+
+function Editor.createState()
+  return {
+    text = "",
+    cursor = 1,
+    filename = nil,
+    lastDir = START_DIR,
+    dirty = false,
+    message = "Nouveau document. [Fichiers] pour ouvrir, Ctrl+S pour enregistrer.",
+    mode = "edit",
+    browser = nil,
+    saveDir = nil,
+    newFilename = ""
+  }
 end
 
 return Editor
