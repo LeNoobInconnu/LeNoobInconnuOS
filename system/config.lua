@@ -6,13 +6,11 @@ local path = "/home/LeNoobInconnu/config/settings.cfg"
 
 local defaults = {
   version = "1.11",
-  wallpaper = 0x0078D7,
+  wallpaper = 0x8CCBFA,
   accent = 0x0078D7,
   username = "Administrateur",
   password = "admin",
-  timezoneOffset = 0,
-  volume = 70,
-  snakeHighScore = 0
+  timezoneOffset = 0
 }
 
 local values = {}
